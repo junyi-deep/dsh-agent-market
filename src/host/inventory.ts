@@ -1,0 +1,157 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { basename, dirname, join, resolve } from 'node:path'
+import { agents, type Location, type Selection } from '../shared/contracts.ts'
+import { directory, entries, errorText, hash, inside, readText, record } from './files.ts'
+import { readDshLegacy, readDshUser } from './dsh.ts'
+import { jsonDocument } from './config-files.ts'
+import { nativeEntries, readMcpDocument, sameMcp, type McpDocument, type NativeMcp } from './mcp.ts'
+import { instructions, skillSources, type Roots } from './roots.ts'
+import { skillManifest } from './skills.ts'
+import { cliVersion } from './cli.ts'
+
+type Agent = Location['agent']
+export interface Entry { view: Location; mcp?: NativeMcp; skillDirectory?: string }
+export const locationId = (ag: Agent, kind: Location['kind'], path: string, name: string) => hash([ag, kind, path, name].join('\0'))
+
+export async function openCodeMajor(signal?: AbortSignal): Promise<1 | 2> {
+  const version = await cliVersion('opencode', signal)
+  return version?.match(/\b(\d+)\./)?.[1] === '1' ? 1 : 2
+}
+
+async function opencodeDocuments(roots: Roots, project: string | null, version: 1 | 2): Promise<McpDocument[]> {
+  const base = project ?? roots.opencode
+  const directories = project ? [base, join(base, '.opencode')] : [base]
+  const paths = directories.flatMap(dir => ['opencode.json', 'opencode.jsonc'].map(name => join(dir, name)))
+  const docs: McpDocument[] = []
+  for (const path of paths) {
+    if (await readText(path) !== null) docs.push(await readMcpDocument(roots, 'opencode', project, version, { path }))
+  }
+  return docs.length ? docs : [await readMcpDocument(roots, 'opencode', project, version)]
+}
+
+export async function documents(ctx: Context, roots: Roots, agent: Agent, project: string | null, version: 1 | 2): Promise<McpDocument[]> {
+  if (agent === 'dsh' && project === null) {
+    const doc = readDshUser(ctx)
+    return [...readDshLegacy(ctx), ...(doc ? [doc] : [])]
+  }
+  if (agent === 'opencode') {
+    const docs = await opencodeDocuments(roots, project, version)
+    if (project === null && roots.openConfig && !docs.some(doc => doc.path === roots.openConfig)) {
+      docs.push(await readMcpDocument(roots, agent, project, version, { path: roots.openConfig, readOnly: true }))
+    }
+    return docs
+  }
+  const docs = [await readMcpDocument(roots, agent, project, version)]
+  if (agent === 'claude' && project !== null) {
+    docs.push(await readMcpDocument(roots, agent, project, version, { path: roots.claudeJson, privateClaude: true, readOnly: true }))
+  }
+  return docs
+}
+
+async function instructionFiles(roots: Roots, ag: Agent, base: string | null) {
+  const standard = instructions(roots, ag, base)
+  if (ag !== 'opencode') return standard
+  const config = await opencodeDocuments(roots, base, 2)
+  for (const file of config) {
+    const extra = jsonDocument(file.revision ?? '').instructions
+    if (!Array.isArray(extra)) continue
+    for (const value of extra) {
+      if (typeof value !== 'string' || /[*?\[\]]|^https?:/.test(value)) continue
+      const path = resolve(dirname(file.path), value)
+      if (inside(base ?? roots.opencode, path)) standard.push(path)
+    }
+  }
+  return [...new Set(standard)]
+}
+
+export class Inventory {
+  constructor(private readonly ctx: Context, readonly roots: Roots) {}
+
+  async collect(selection: Selection, version: 1 | 2, signal?: AbortSignal) {
+    const project = selection.project ? await directory(selection.project) : null
+    if (selection.scope === 'project' && !project) throw new Error('Select a project directory')
+    const scopes = selection.scope === 'user' ? [null] : selection.scope === 'project' ? [project] : project ? [null, project] : [null]
+    const values: Entry[] = []
+    const errors: Array<{ agent: Agent; message: string }> = []
+    await Promise.all(agents.map(async ag => {
+      try {
+        for (const base of scopes) {
+          signal?.throwIfAborted()
+          const scope = base ? 'project' : 'user'
+          const targetDocs = await documents(this.ctx, this.roots, ag, base, version)
+          for (const doc of targetDocs) {
+            for (const item of nativeEntries(doc)) {
+              const earlier = values.findLast(itemBefore => itemBefore.view.agent === ag && itemBefore.view.kind === 'mcp' && itemBefore.view.name === item.name)
+              if (earlier) earlier.view.status = 'overridden'
+              values.push({ mcp: item, view: {
+                id: locationId(ag, 'mcp', doc.path, item.name), agent: ag, scope, path: doc.path, kind: 'mcp', name: item.name,
+                status: !item.spec ? 'unsupported' : !item.enabled ? 'disabled' : base || selection.scope !== 'effective' ? 'configured' : 'inherited',
+                runtime: ag === 'dsh' && !base ? this.ctx.get('mcpManager')?.list().find(x => x.name === item.name)?.status.state : undefined,
+                writable: doc.writable,
+                description: doc.writable ? undefined : 'Native override',
+              } })
+            }
+          }
+          for (const root of skillSources(this.roots, ag, base).reverse()) {
+            for (const item of await entries(root)) {
+              if (item.name.startsWith('.')) continue
+              const source = join(root, item.name)
+              const path = item.isDirectory() || item.isSymbolicLink() ? join(source, 'SKILL.md') : source
+              if (path === source && !(ag === 'dsh' && item.name.endsWith('.md'))) continue
+              try {
+                const manifest = await skillManifest(path)
+                values.push({ skillDirectory: path === source ? undefined : source, view: {
+                  id: locationId(ag, 'skill', path, manifest.name), agent: ag, scope, path, kind: 'skill', name: manifest.name,
+                  status: base || selection.scope !== 'effective' ? 'configured' : 'inherited', description: manifest.description, writable: false,
+                } })
+              } catch (error) {
+                if (!(error instanceof Error) || !/SKILL.md is missing/.test(error.message)) {
+                  errors.push({ agent: ag, message: 'Skill ' + item.name + ': ' + errorText(error) })
+                }
+              }
+            }
+          }
+          for (const path of await instructionFiles(this.roots, ag, base)) {
+            if (await readText(path) === null) continue
+            const name = basename(path)
+            values.push({ view: {
+              id: locationId(ag, 'prompt', path, name), agent: ag, scope, path, kind: 'prompt', name,
+              status: base || selection.scope !== 'effective' ? 'configured' : 'inherited', writable: true,
+            } })
+          }
+        }
+      } catch (error) {
+        if (signal?.aborted) signal.throwIfAborted()
+        errors.push({ agent: ag, message: errorText(error) })
+      }
+    }))
+    if (selection.scope !== 'project') {
+      for (const item of this.ctx.get('mcpManager')?.list() ?? []) {
+        if (values.some(entry => entry.view.agent === 'dsh' && entry.view.kind === 'mcp' && entry.view.name === item.name)) continue
+        values.push({ view: {
+          id: locationId('dsh', 'mcp', 'DSH profile', item.name), agent: 'dsh', scope: 'user', path: 'DSH profile', kind: 'mcp', name: item.name,
+          status: 'configured', runtime: item.status.state, writable: false, description: 'Provided by a DSH plugin',
+        } })
+      }
+    }
+    return { project, values, errors }
+  }
+
+  async locate(id: string, project: string | null, version: 1 | 2, signal?: AbortSignal): Promise<Entry> {
+    const { values } = await this.collect({ project, scope: 'effective' }, version, signal)
+    const row = values.find(item => item.view.id === id)
+    if (!row) throw new Error('The original resource has changed. Refresh the inventory.')
+    return row
+  }
+
+  async target(ag: Agent, project: string | null, version: 1 | 2, name: string) {
+    const docs = await documents(this.ctx, this.roots, ag, project, version)
+    const existing = docs.findLast(doc => Object.hasOwn(doc.entries, name))
+    return existing ?? docs.findLast(doc => doc.writable)
+  }
+
+  conflicts(values: Entry[], resource: string) {
+    const entries = values.filter(entry => entry.view.kind === 'mcp' && entry.view.name === resource && entry.view.status !== 'overridden' && entry.mcp?.spec)
+    return entries.length > 1 && entries.some(entry => !sameMcp(entry.mcp?.spec, entries[0]?.mcp?.spec))
+  }
+}

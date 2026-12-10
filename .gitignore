@@ -1,0 +1,6 @@
+node_modules/
+lib/
+references/
+*.tgz
+*.tsbuildinfo
+.DS_Store
