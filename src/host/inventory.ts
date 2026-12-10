@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { basename, dirname, join, resolve } from 'node:path'
 import { agents, type Location, type Selection } from '../shared/contracts.ts'
 import { directory, entries, errorText, hash, inside, readText, record } from './files.ts'
-import { readDshLegacy, readDshUser } from './dsh.ts'
+import { dshServerNames, readDshLegacy, readDshUser } from './dsh.ts'
 import { jsonDocument } from './config-files.ts'
 import { nativeEntries, readMcpDocument, sameMcp, type McpDocument, type NativeMcp } from './mcp.ts'
 import { instructions, skillSources, type Roots } from './roots.ts'
@@ -79,13 +79,17 @@ export class Inventory {
           signal?.throwIfAborted()
           const scope = base ? 'project' : 'user'
           const targetDocs = await documents(this.ctx, this.roots, ag, base, version)
+          const dshProfileNames = ag === 'dsh' && base ? dshServerNames(this.ctx) : undefined
           for (const doc of targetDocs) {
             for (const item of nativeEntries(doc)) {
-              const earlier = values.findLast(itemBefore => itemBefore.view.agent === ag && itemBefore.view.kind === 'mcp' && itemBefore.view.name === item.name)
-              if (earlier) earlier.view.status = 'overridden'
+              const profileWins = dshProfileNames?.has(item.name)
+              if (!profileWins) {
+                const earlier = values.findLast(itemBefore => itemBefore.view.agent === ag && itemBefore.view.kind === 'mcp' && itemBefore.view.name === item.name)
+                if (earlier) earlier.view.status = 'overridden'
+              }
               values.push({ mcp: item, view: {
                 id: locationId(ag, 'mcp', doc.path, item.name), agent: ag, scope, path: doc.path, kind: 'mcp', name: item.name,
-                status: !item.spec ? 'unsupported' : !item.enabled ? 'disabled' : base || selection.scope !== 'effective' ? 'configured' : 'inherited',
+                status: profileWins ? 'overridden' : !item.spec ? 'unsupported' : !item.enabled ? 'disabled' : base || selection.scope !== 'effective' ? 'configured' : 'inherited',
                 runtime: ag === 'dsh' && !base ? this.ctx.get('mcpManager')?.list().find(x => x.name === item.name)?.status.state : undefined,
                 writable: doc.writable,
                 description: doc.writable ? undefined : 'Native override',
@@ -127,10 +131,10 @@ export class Inventory {
     }))
     if (selection.scope !== 'project') {
       for (const item of this.ctx.get('mcpManager')?.list() ?? []) {
-        if (values.some(entry => entry.view.agent === 'dsh' && entry.view.kind === 'mcp' && entry.view.name === item.name)) continue
+        if (values.some(({ view }) => view.agent === 'dsh' && view.kind === 'mcp' && view.scope === 'user' && view.name === item.name)) continue
         values.push({ view: {
           id: locationId('dsh', 'mcp', 'DSH profile', item.name), agent: 'dsh', scope: 'user', path: 'DSH profile', kind: 'mcp', name: item.name,
-          status: 'configured', runtime: item.status.state, writable: false, description: 'Provided by a DSH plugin',
+          status: selection.scope === 'effective' ? 'inherited' : 'configured', runtime: item.status.state, writable: false, description: 'Provided by a DSH plugin',
         } })
       }
     }

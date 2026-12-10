@@ -158,7 +158,7 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
                 </div>}
             </>}
       </div>
-      {inspecting && <ResourceDetail t={t} remote={remote} project={project} asset={associated} location={location} busy={busy}
+      {inspecting && <ResourceDetail t={t} remote={remote} project={project} effective={scope === 'effective'} asset={associated} location={location} busy={busy}
         close={closeDetail} sources={view.locations.filter(item => item.kind === (location?.kind ?? selected?.kind) && item.name === (location?.name ?? selected?.name))} selectSource={id => openDetail('location', id)} templates={view.assets.filter(item => item.kind === 'prompt')} pickTemplate={setTemplateId} edit={asset => setForm({ kind: asset.kind, asset })} act={act}
         choose={(kind, action) => {
           const target = location ? [location.agent] : [...agents]
@@ -234,7 +234,7 @@ function AssetInventory({ kind, snapshot, loading, t, onNew, onImport, onSelect 
             {conflict && <small>{t('Conflict', '冲突')}</small>}</button></th>
           {agents.map(agent => {
             const items = row.locations.filter(item => item.agent === agent)
-            const active = items.at(-1)
+            const active = items.findLast(item => item.status !== 'overridden') ?? items.at(-1)
             return <td key={agent} data-agent={agentLabels[agent]}>
               {active ? <button type="button" className="am-state" data-state={active.status} title={active.path} onClick={() => onSelect('location', active.id)}>
                 {active.conflict ? t('Conflict', '冲突') + ' · ' : ''}{statusLabel(active.status, t)}{items.length > 1 && <small> +{items.length - 1}</small>}
@@ -262,8 +262,8 @@ function statusLabel(status: Location['status'], t: T) {
   }[status]
 }
 
-function ResourceDetail({ t, remote, project, asset, location, busy, close, sources, selectSource, templates, pickTemplate, edit, act, choose }: {
-  t: T; remote: MarketRemote; project: string | null; asset?: Asset; location?: Location; busy: boolean; close: () => void
+function ResourceDetail({ t, remote, project, effective, asset, location, busy, close, sources, selectSource, templates, pickTemplate, edit, act, choose }: {
+  t: T; remote: MarketRemote; project: string | null; effective: boolean; asset?: Asset; location?: Location; busy: boolean; close: () => void
   sources: Location[]; selectSource: (id: string) => void; templates: Asset[]; pickTemplate: (id: string | undefined) => void; edit: (asset: Asset) => void; act: Action; choose: (kind: InventoryKind, action: string) => void
 }) {
   const id = location?.id
@@ -290,8 +290,10 @@ function ResourceDetail({ t, remote, project, asset, location, busy, close, sour
     {body && <pre className="am-code">{body}</pre>}
     {kind !== 'prompt' && <section className="am-native-sources" aria-label={t('Agent sources', 'Agent 配置来源')}>
       <h3>{t('Agent sources', 'Agent 配置来源')}</h3>
+      {effective && kind === 'mcp' && <small className="am-muted">{t('Highest priority first within each Agent', '每个 Agent 内按优先级从高到低排列')}</small>}
       <ul>{agents.map(agent => {
         const entries = sources.filter(item => item.agent === agent).reverse()
+          .sort((left, right) => Number(left.status === 'overridden') - Number(right.status === 'overridden'))
         return <li key={agent}><strong>{agentLabels[agent]}</strong>
           {entries.length ? entries.map(item => <button className="am-source" type="button" aria-current={location?.id === item.id ? 'true' : undefined} key={item.id} onClick={() => selectSource(item.id)}>
             <span>{item.scope === 'project' ? t('Project', '项目级') : t('User', '用户级')} · {statusLabel(item.status, t)}{item.conflict ? ' · ' + t('Conflict', '冲突') : ''}</span><code>{item.path}</code>

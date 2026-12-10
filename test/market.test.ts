@@ -11,7 +11,7 @@ import type { ProjectMcp } from '../src/host/dsh.ts'
 import { atomicText, directory, hash, verifyWritePath } from '../src/host/files.ts'
 import { Inventory } from '../src/host/inventory.ts'
 import { importMcpText, nativeValue, readMcpDocument, renderMcp, validProjectDsh } from '../src/host/mcp.ts'
-import { getRoots } from '../src/host/roots.ts'
+import { dshProjectFile, getRoots } from '../src/host/roots.ts'
 import { digestBundle, placeBundle, saveBundle } from '../src/host/skills.ts'
 import { memoryStore } from './support.ts'
 
@@ -78,6 +78,34 @@ test('A/B project publication reaches the five native files and detects a stale 
   const stale = await changes.apply(removed.id)
   assert.equal(stale[0]?.status, 'failed')
   assert.match(await readFile(file, 'utf8'), /Another editor/)
+})
+
+test('effective MCP sources follow the precedence of each Agent', async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'agent-market-precedence-'))
+  t.after(() => rm(tmp, { force: true, recursive: true }))
+  const root = await directory(tmp)
+  const project = join(root, 'project')
+  const roots = getRoots({}, root)
+  const dshFile = dshProjectFile(project)
+  const server = (scope: string) => ({ url: 'https://' + scope + '.example.net/mcp' })
+  await mkdir(dirname(dshFile), { recursive: true })
+  await Promise.all([
+    writeFile(roots.claudeJson, JSON.stringify({ mcpServers: { docs: server('user') } })),
+    writeFile(join(project, '.mcp.json'), JSON.stringify({ mcpServers: { docs: server('project') } })),
+    writeFile(dshFile, JSON.stringify({ mcpServers: { docs: server('project') } })),
+  ])
+  const ctx = { get: (service: string) => service === 'mcpManager' ? {
+    list: () => [{ name: 'docs', status: { state: 'ready' } }],
+  } : undefined } as unknown as Context
+  const inventory = new Inventory(ctx, roots)
+  const { values, errors } = await inventory.collect({ project, scope: 'effective' }, 2)
+  assert.deepEqual(errors, [])
+  const status = (agent: 'dsh' | 'claude', scope: 'user' | 'project') =>
+    values.find(({ view }) => view.agent === agent && view.name === 'docs' && view.scope === scope)?.view.status
+  assert.equal(status('claude', 'user'), 'overridden')
+  assert.equal(status('claude', 'project'), 'configured')
+  assert.equal(status('dsh', 'user'), 'inherited')
+  assert.equal(status('dsh', 'project'), 'overridden')
 })
 
 test('prompt applies once and retains existing content', () => {
