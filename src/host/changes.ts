@@ -6,7 +6,7 @@ import { agents, type Agent, type Asset, type Preview, type PreviewRequest, type
 import { atomicText, directory, errorText, hash, readText, verifyWritePath } from './files.ts'
 import { dshServerNames, writeDshUser, type ProjectMcp } from './dsh.ts'
 import { Inventory } from './inventory.ts'
-import { inactiveWithoutRemoval, nativeValue, renderMcp, validProjectDsh } from './mcp.ts'
+import { inactiveWithoutRemoval, nativeSpec, nativeValue, renderMcp, validProjectDsh } from './mcp.ts'
 import { instructions, instructionTarget, skillDirectory, skillSources } from './roots.ts'
 import { digestBundle, placeBundle } from './skills.ts'
 import type { MarketStore } from './storage.ts'
@@ -121,9 +121,16 @@ export class Changes {
         }
       }
       value = nativeValue(doc, specification, true, existing)
-    } else if (input.action === 'disable' && !noOp) {
-      if (!inactiveWithoutRemoval(agent)) throw new Error('Open Claude Code to disable this server without removing it')
-      value = { ...Object(existing) as Record<string, unknown>, ...(agent === 'opencode' && doc.version === 2 ? { disabled: true } : { enabled: false }) }
+    } else if ((input.action === 'enable' || input.action === 'disable') && !noOp) {
+      if (!inactiveWithoutRemoval(agent)) throw new Error('Manage this MCP switch in the original Agent')
+      const enabled = input.action === 'enable'
+      if (enabled && agent === 'dsh' && base) {
+        if (dshServerNames(this.ctx).has(input.name)) throw new Error('A user-level DSH MCP already uses this name')
+        const specification = nativeSpec(existing)
+        if (!specification) throw new Error('This MCP declaration is unsupported')
+        validProjectDsh(specification)
+      }
+      value = { ...Object(existing) as Record<string, unknown>, ...(agent === 'opencode' && doc.version === 2 ? { disabled: !enabled } : { enabled }) }
     }
     const dshUser = agent === 'dsh' && !base
     if (!dshUser) await verifyWritePath(doc.root, doc.path)

@@ -47,7 +47,7 @@ export type Snapshot = z.infer<typeof snapshot>
 export const targets = z.array(agent).min(1).max(5)
 const previewBase = { project, scope: writeScope, agents: targets }
 export const previewRequest = z.discriminatedUnion('kind', [
-  z.strictObject({ ...previewBase, kind: z.literal('mcp'), name, assetId: z.string().optional(), locationId: z.string().optional(), action: z.enum(['publish', 'disable', 'remove']) }),
+  z.strictObject({ ...previewBase, kind: z.literal('mcp'), name, assetId: z.string().optional(), locationId: z.string().optional(), action: z.enum(['publish', 'enable', 'disable', 'remove']) }),
   z.strictObject({ ...previewBase, kind: z.literal('skill'), assetId: z.string(), action: z.enum(['publish', 'remove']) }),
   z.strictObject({ ...previewBase, kind: z.literal('prompt'), assetId: z.string(), action: z.enum(['apply', 'replace', 'undo']), locationId: z.string().optional() }),
 ])

@@ -104,6 +104,10 @@ export class Inventory {
               if (path === source && !(ag === 'dsh' && item.name.endsWith('.md'))) continue
               try {
                 const manifest = await skillManifest(path)
+                if (ag === 'dsh') {
+                  const earlier = values.findLast(({ view }) => view.agent === ag && view.kind === 'skill' && view.name === manifest.name)
+                  if (earlier) earlier.view.status = 'overridden'
+                }
                 values.push({ skillDirectory: path === source ? undefined : source, view: {
                   id: locationId(ag, 'skill', path, manifest.name), agent: ag, scope, path, kind: 'skill', name: manifest.name,
                   status: base || selection.scope !== 'effective' ? 'configured' : 'inherited', description: manifest.description, writable: false,
@@ -115,13 +119,16 @@ export class Inventory {
               }
             }
           }
+          let codexOverride = false
           for (const path of await instructionFiles(this.roots, ag, base)) {
-            if (await readText(path) === null) continue
+            const content = await readText(path)
+            if (content === null) continue
             const name = basename(path)
             values.push({ view: {
               id: locationId(ag, 'prompt', path, name), agent: ag, scope, path, kind: 'prompt', name,
-              status: base || selection.scope !== 'effective' ? 'configured' : 'inherited', writable: true,
+              status: codexOverride ? 'overridden' : base || selection.scope !== 'effective' ? 'configured' : 'inherited', writable: true,
             } })
+            if (ag === 'codex' && name === 'AGENTS.override.md' && content.trim()) codexOverride = true
           }
         }
       } catch (error) {

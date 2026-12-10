@@ -108,6 +108,28 @@ test('effective MCP sources follow the precedence of each Agent', async t => {
   assert.equal(status('dsh', 'project'), 'overridden')
 })
 
+test('MCP switches preview the native flag and do not rewrite the server definition', async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'agent-market-switch-'))
+  t.after(() => rm(tmp, { force: true, recursive: true }))
+  const project = await directory(tmp)
+  const roots = getRoots({}, project)
+  const config = join(project, 'opencode.jsonc')
+  const original = { type: 'remote', url: 'https://example.net/mcp', extra: { ownedByAgent: true } }
+  await writeFile(config, JSON.stringify({ mcp: { servers: { docs: original } } }))
+  const inventory = new Inventory(confirm, roots)
+  const changes = new Changes(confirm, inventory, memoryStore(), project, scoped)
+  const request = { project, kind: 'mcp', scope: 'project', name: 'docs', agents: ['opencode'] } as const
+  for (const action of ['disable', 'enable'] as const) {
+    const { values } = await inventory.collect({ project, scope: 'effective' }, 2)
+    const selected = values.find(({ view }) => view.agent === 'opencode' && view.name === 'docs')!.view
+    const disabled = action === 'disable'
+    const plan = await changes.preview({ ...request, agents: [...request.agents], action, locationId: selected.id }, 2)
+    assert.deepEqual(JSON.parse(plan.changes[0]!.after), { ...original, disabled })
+    assert.equal((await changes.apply(plan.id))[0]?.status, 'updated')
+    assert.deepEqual((await readMcpDocument(roots, 'opencode', project, 2)).entries.docs, { ...original, disabled })
+  }
+})
+
 test('prompt applies once and retains existing content', () => {
   const input = { id: 'example', body: 'Use the checks.' }
   const before = '# Project\r\nExample\r\n'

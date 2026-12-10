@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-market",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Manage local MCP servers, skills, plugins, instructions and sessions from DeepSeek Harness",
   "license": "MIT",
   "type": "module",
@@ -37,8 +37,12 @@
         "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-locale"
+      ],
+      "external": [
+        "@deepseek-ai/dsh-client-ui-primitives/client"
       ]
     }
   },
@@ -70,6 +74,7 @@
     "@deepseek-ai/dsh-api-remotes": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-layout": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-renderer": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-sidebar": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-workspace": "0.2.3-alpha.4",

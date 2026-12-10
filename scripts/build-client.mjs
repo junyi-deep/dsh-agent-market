@@ -11,7 +11,7 @@ const result = await build({
   jsx: 'automatic',
   minify: true,
   define: { 'process.env.NODE_ENV': '"production"' },
-  external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
+  external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives/client'],
 })
 const [script] = result.outputFiles
 const css = await readFile('src/client/main.css', 'utf8')
