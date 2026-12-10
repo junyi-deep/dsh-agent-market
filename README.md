@@ -4,7 +4,7 @@ Agent Market 是一个 DeepSeek Harness 插件，用来在同一处管理本机 
 
 ## 安装
 
-需要 DSH 0.2.2-rc.5、Node.js 24.9 或更新版本，以及 pnpm 12.6。支持 macOS 和原生 Windows。
+Agent Market `0.2.0` 对应 DSH `0.2.3-alpha.4`，支持 macOS 和原生 Windows。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。从源码构建需要 Node.js 24.9 或更新版本，以及 pnpm 12.6。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -12,7 +12,9 @@ pnpm build
 pnpm pack
 ```
 
-在 DSH 的「插件」页添加生成的 `dsh-agent-market-0.1.0.tgz`，然后启用 Agent Market。侧栏会出现 **Agent Market**。使用 Web profile 也可以通过 `dsh plugin --profile web add <绝对路径>` 安装包，再通过该 profile 的插件管理界面启用。
+在 DSH Tauri 的「插件」页添加生成的 `dsh-agent-market-0.2.0.tgz`，然后启用 Agent Market。侧栏会出现 **Agent Market**。使用 Web profile 也可以通过 `dsh plugin --profile web add <绝对路径>` 安装包，再通过该 profile 的插件管理界面启用。
+
+Agent Market 的样式由 DSH 客户端随插件加载，可与 Tauri 自带的 Tailwind 插件同时启用。
 
 ## 使用
 

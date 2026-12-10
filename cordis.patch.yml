@@ -1,5 +1,3 @@
 - insert:
-    - id: agent-market-tailwind
-      name: dsh-agent-market/tailwind
     - id: agent-market
       name: dsh-agent-market

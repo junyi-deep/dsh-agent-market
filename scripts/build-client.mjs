@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 
 const result = await build({
@@ -14,5 +14,14 @@ const result = await build({
   external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
 })
 const [script] = result.outputFiles
+const css = await readFile('src/client/main.css', 'utf8')
 await mkdir('lib', { recursive: true })
-await writeFile('lib/client.js', 'window.__ModuleLoader__.load({id:"dsh-agent-market",factory(require){const module={exports:{}};' + script.text + '\nreturn module.exports;}});\n')
+await writeFile('lib/client.js', `window.__ModuleLoader__.load({
+  id: "dsh-agent-market",
+  factory(require) {
+    const module = { exports: {} };
+${script.text}
+    return module.exports;
+  },
+  meta: () => ({ stylesheets: { "src/client/main.css": { text: () => ${JSON.stringify(css)} } } }),
+});\n`)
