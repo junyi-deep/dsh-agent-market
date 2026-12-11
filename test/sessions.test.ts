@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import type { Context } from '@deepseek-ai/cordis'
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -88,10 +88,15 @@ test('project grouping finds projects beyond the current session page', async t 
   const second = join(root, 'Second')
   const folder = join(roots.codex, 'sessions')
   await mkdir(folder, { recursive: true })
-  await Promise.all(Array.from({ length: 62 }, (_, i) => writeFile(join(folder, 'case-' + i + '.jsonl'), JSON.stringify({
-    timestamp: new Date(Date.UTC(2025, 0, 1, 0, i)).toISOString(),
-    type: 'session_meta', payload: { id: 'session-' + i, cwd: i === 0 ? second : first },
-  }) + '\n')))
+  await Promise.all(Array.from({ length: 62 }, async (_, i) => {
+    const path = join(folder, 'case-' + i + '.jsonl')
+    const stamp = new Date(Date.UTC(2025, 0, 1, 0, i))
+    await writeFile(path, JSON.stringify({
+      timestamp: stamp.toISOString(),
+      type: 'session_meta', payload: { id: 'session-' + i, cwd: i === 0 ? second : first },
+    }) + '\n')
+    await utimes(path, stamp, stamp)
+  }))
   const service = new Sessions({ get: () => undefined } as unknown as Context, roots, memoryStore(), join(root, 'index.sqlite'))
   t.after(() => service.close())
   const filter = { agent: 'codex', project: null, archive: 'all', query: '', offset: 0, refresh: false, byProject: true } as const
