@@ -78,3 +78,29 @@ test('optional full-text indexing reads external logs without writes and cleans 
   await service.setIndex(false)
   await assert.rejects(stat(index), { code: 'ENOENT' })
 })
+
+test('project grouping finds projects beyond the current session page', async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'agent-market-groups-'))
+  t.after(() => rm(tmp, { force: true, recursive: true }))
+  const root = await directory(tmp)
+  const roots = getRoots({}, root)
+  const first = join(root, 'First')
+  const second = join(root, 'Second')
+  const folder = join(roots.codex, 'sessions')
+  await mkdir(folder, { recursive: true })
+  await Promise.all(Array.from({ length: 62 }, (_, i) => writeFile(join(folder, 'case-' + i + '.jsonl'), JSON.stringify({
+    timestamp: new Date(Date.UTC(2025, 0, 1, 0, i)).toISOString(),
+    type: 'session_meta', payload: { id: 'session-' + i, cwd: i === 0 ? second : first },
+  }) + '\n')))
+  const service = new Sessions({ get: () => undefined } as unknown as Context, roots, memoryStore(), join(root, 'index.sqlite'))
+  t.after(() => service.close())
+  const filter = { agent: 'codex', project: null, archive: 'all', query: '', offset: 0, refresh: false, byProject: true } as const
+  const page = await service.list(filter)
+  assert.equal(page.items.length, 60)
+  assert.equal(page.next, 60)
+  assert.deepEqual(page.projects.map(item => item.count).sort((a, b) => a - b), [1, 61])
+  const selected = await service.list({ ...filter, directory: second })
+  assert.equal(selected.selectedProject, second)
+  assert.deepEqual(selected.items.map(item => item.cwd), [second])
+  assert.equal(selected.next, null)
+})

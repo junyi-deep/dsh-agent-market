@@ -61,10 +61,16 @@ export class Sessions {
       items = items.filter(({ view }) => [view.id, view.title, view.summary, view.cwd ?? ''].some(text => text.toLocaleLowerCase().includes(query)) || snippets.has(view.key))
     }
     items.sort((a, b) => b.view.updatedAt - a.view.updatedAt || a.view.id.localeCompare(b.view.id))
+    const counts = new Map<string | null, number>()
+    for (const { view } of items) counts.set(view.cwd, (counts.get(view.cwd) ?? 0) + 1)
+    const projects = [...counts].map(([path, count]) => ({ path, count }))
+    const selectedProject = input.byProject ? input.directory !== undefined && counts.has(input.directory)
+      ? input.directory : projects[0]?.path : undefined
+    if (selectedProject !== undefined) items = items.filter(({ view }) => view.cwd === selectedProject)
     const limit = 60
     return {
       items: items.slice(input.offset, input.offset + limit).map(({ view }) => snippets.has(view.key) ? { ...view, summary: snippets.get(view.key)! } : view),
-      next: input.offset + limit < items.length ? input.offset + limit : null, errors, bodySearch: this.indexing,
+      projects, selectedProject, next: input.offset + limit < items.length ? input.offset + limit : null, errors, bodySearch: this.indexing,
     }
   }
 

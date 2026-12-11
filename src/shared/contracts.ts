@@ -23,17 +23,18 @@ export const mcp = z.discriminatedUnion('transport', [
     bearerEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
   }),
 ])
+const recordScope = { project: project.optional() }
 export const asset = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('mcp'), id: z.string(), name, spec: mcp }),
-  z.strictObject({ kind: z.literal('skill'), id: z.string(), name, description: z.string(), source: z.string(), digest: z.string(), gitRef: z.string().optional(), gitDirectory: z.string().optional(), gitRevision: z.string().optional() }),
-  z.strictObject({ kind: z.literal('prompt'), id: z.string(), name: z.string().min(1).max(160), body: text }),
+  z.strictObject({ ...recordScope, kind: z.literal('mcp'), id: z.string(), name, spec: mcp }),
+  z.strictObject({ ...recordScope, kind: z.literal('skill'), id: z.string(), name, description: z.string(), source: z.string(), digest: z.string(), gitRef: z.string().optional(), gitDirectory: z.string().optional(), gitRevision: z.string().optional() }),
+  z.strictObject({ ...recordScope, kind: z.literal('prompt'), id: z.string(), name: z.string().min(1).max(160), body: text }),
 ])
 export type Mcp = z.infer<typeof mcp>
 export type Asset = z.infer<typeof asset>
 export const location = z.object({
   id: z.string(), agent, scope: writeScope, path: z.string(), name: z.string(), kind: z.enum(['mcp', 'skill', 'prompt']),
   status: z.enum(['configured', 'disabled', 'inherited', 'overridden', 'pending', 'unsupported']),
-  description: z.string().optional(), assetId: z.string().optional(),
+  description: z.string().optional(), assetId: z.string().optional(), active: z.boolean().optional(),
   runtime: z.string().optional(), conflict: z.boolean().optional(), writable: z.boolean().optional(),
 })
 export type Location = z.infer<typeof location>
@@ -47,9 +48,9 @@ export type Snapshot = z.infer<typeof snapshot>
 export const targets = z.array(agent).min(1).max(5)
 const previewBase = { project, scope: writeScope, agents: targets }
 export const previewRequest = z.discriminatedUnion('kind', [
-  z.strictObject({ ...previewBase, kind: z.literal('mcp'), name, assetId: z.string().optional(), locationId: z.string().optional(), action: z.enum(['publish', 'enable', 'disable', 'remove']) }),
-  z.strictObject({ ...previewBase, kind: z.literal('skill'), assetId: z.string(), action: z.enum(['publish', 'remove']) }),
-  z.strictObject({ ...previewBase, kind: z.literal('prompt'), assetId: z.string(), action: z.enum(['apply', 'replace', 'undo']), locationId: z.string().optional() }),
+  z.strictObject({ ...previewBase, kind: z.literal('mcp'), name, assetId: z.string().optional(), locationId: z.string().optional(), draft: mcp.optional(), action: z.enum(['publish', 'enable', 'disable', 'remove']) }),
+  z.strictObject({ ...previewBase, kind: z.literal('skill'), assetId: z.string(), locationIds: z.array(z.string()).optional(), action: z.enum(['publish', 'remove']) }),
+  z.strictObject({ ...previewBase, kind: z.literal('prompt'), assetId: z.string(), draft: text.optional(), action: z.enum(['apply', 'remove', 'replace', 'undo']), locationId: z.string().optional() }),
 ])
 export type PreviewRequest = z.infer<typeof previewRequest>
 export const change = z.object({
@@ -60,14 +61,15 @@ export type Preview = z.infer<typeof preview>
 export const result = z.object({ path: z.string(), status: z.enum(['updated', 'unchanged', 'failed']), message: z.string().optional() })
 export type Result = z.infer<typeof result>
 export const command = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('saveMcp'), id: z.string().optional(), name, spec: mcp }),
-  z.strictObject({ action: z.literal('importText'), body: text, overwrite: z.boolean() }),
+  z.strictObject({ ...recordScope, action: z.literal('saveMcp'), id: z.string().optional(), name, spec: mcp }),
+  z.strictObject({ ...recordScope, action: z.literal('importText'), body: text, overwrite: z.boolean() }),
   z.strictObject({ action: z.literal('importNative'), id: z.string(), project }),
-  z.strictObject({ action: z.literal('importSkill'), path: pathText }),
-  z.strictObject({ action: z.literal('gitSkill'), url: z.string().max(2048), ref: z.string().max(255), directory: z.string().max(512) }),
+  z.strictObject({ ...recordScope, action: z.literal('importSkill'), path: pathText }),
+  z.strictObject({ ...recordScope, action: z.literal('gitSkill'), url: z.string().max(2048), ref: z.string().max(255), directory: z.string().max(512) }),
   z.strictObject({ action: z.literal('updateSkill'), id: z.string() }),
-  z.strictObject({ action: z.literal('savePrompt'), id: z.string().optional(), title: z.string().trim().min(1).max(160), body: text }),
+  z.strictObject({ ...recordScope, action: z.literal('savePrompt'), id: z.string().optional(), title: z.string().trim().min(1).max(160), body: text }),
   z.strictObject({ action: z.literal('deleteAsset'), id: z.string() }),
+  z.strictObject({ action: z.literal('openResource'), project, assetId: z.string().optional(), locationId: z.string().optional(), folder: z.boolean() }),
   z.strictObject({ action: z.literal('inspect'), id: z.string(), project }),
   z.strictObject({ action: z.literal('testMcp'), project, assetId: z.string().optional(), locationId: z.string().optional() }),
   z.strictObject({ action: z.literal('trustProjectMcp'), project: pathText, enabled: z.boolean() }),
@@ -78,7 +80,7 @@ export const command = z.discriminatedUnion('action', [
 ])
 export type Command = z.infer<typeof command>
 export const outcome = z.object({
-  message: z.string().optional(), body: z.string().optional(), next: z.number().nullable().optional(), results: z.array(result).optional(),
+  message: z.string().optional(), body: z.string().optional(), id: z.string().optional(), next: z.number().nullable().optional(), results: z.array(result).optional(),
 })
 export type Outcome = z.infer<typeof outcome>
 export const plugin = z.object({
@@ -101,10 +103,10 @@ export const session = z.object({
   updatedAt: z.number(), archived: z.boolean().nullable(),
 })
 export const sessionQuery = z.strictObject({
-  agent: agent.nullable(), project, query: z.string().max(512), archive: z.enum(['all', 'active', 'archived']), offset: z.int().nonnegative(), refresh: z.boolean(),
+  agent: agent.nullable(), project, query: z.string().max(512), archive: z.enum(['all', 'active', 'archived']), offset: z.int().nonnegative(), refresh: z.boolean(), byProject: z.boolean().optional(), directory: project.optional(),
 })
 export const sessionList = z.object({
-  items: z.array(session), next: z.number().nullable(), bodySearch: z.boolean(),
+  items: z.array(session), projects: z.array(z.object({ path: project, count: z.int().positive() })), selectedProject: project.optional(), next: z.number().nullable(), bodySearch: z.boolean(),
   errors: z.array(z.object({ agent, message: z.string() })),
 })
 export const sessionKey = z.strictObject({ key: z.string().min(1).max(128) })

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Agent, Message, Outcome, Session } from '../shared/contracts.ts'
 import type { MarketRemote } from '../shared/remote.ts'
 import { AgentLabel, agentOptions, Button, Empty, Feedback, saveMarkdown, Search, Select, Switch, showError, unwrap, useRead, type T } from './ui.tsx'
@@ -18,15 +19,27 @@ export function SessionsView({ remote, project, active, version, t, indexEnabled
   const [offset, setOffset] = useState(0)
   const [reload, setReload] = useState(0)
   const [group, setGroup] = useState<'date' | 'project'>('date')
+  const [directory, setDirectory] = useState<string | null>()
+  const [projectSearch, setProjectSearch] = useState('')
+  const byProject = group === 'project'
+  const lastScan = useRef(0)
   useEffect(() => {
     const handle = window.setTimeout(() => { setQuery(search); setOffset(0) }, 280)
     return () => window.clearTimeout(handle)
   }, [search])
-  const fetch = useCallback((signal: AbortSignal) => {
+  const fetch = useCallback(async (signal: AbortSignal) => {
     void indexEnabled
-    return unwrap(remote.sessions({ agent, project, query, archive, offset, refresh: version + reload > 0 && !query && offset === 0 }, signal))
-  }, [remote, agent, project, query, archive, offset, indexEnabled, version, reload])
+    const scan = version + reload
+    const value = await unwrap(remote.sessions({ agent, project, query, archive, offset, byProject, directory: byProject ? directory : undefined,
+      refresh: scan !== lastScan.current }, signal))
+    if (!signal.aborted) lastScan.current = scan
+    return { ...value, requestedGroup: group, requestedDirectory: directory }
+  }, [remote, agent, project, query, archive, offset, indexEnabled, version, reload, group, byProject, directory])
   const list = useRead(active ? fetch : null)
+  const current = list.value?.requestedGroup === group && list.value.requestedDirectory === directory ? list.value : undefined
+  const projectLabel = (path: string | null) => path ? path.split(/[\\/]/).filter(Boolean).at(-1) ?? path : t('No project', '无项目')
+  const projectQuery = projectSearch.trim().toLocaleLowerCase()
+  const projects = (list.value?.projects ?? []).filter(item => (item.path ?? projectLabel(null)).toLocaleLowerCase().includes(projectQuery))
   const read = useCallback((signal: AbortSignal) => unwrap(remote.session({ key: selected! }, signal)), [remote, selected])
   const session = useRead(active && selected ? read : null)
   const [readerSearch, setReaderSearch] = useState('')
@@ -34,8 +47,8 @@ export function SessionsView({ remote, project, active, version, t, indexEnabled
   const [status, setStatus] = useState<string>()
   const date = (time: number) => time > 0 ? new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : t('Unknown date', '日期未知')
   const groups = new Map<string, Session[]>()
-  for (const item of list.value?.items ?? []) {
-    const key = group === 'project' ? item.cwd ?? t('No project', '无项目') : date(item.updatedAt)
+  for (const item of current?.items ?? []) {
+    const key = date(item.updatedAt)
     const items = groups.get(key) ?? []
     items.push(item); groups.set(key, items)
   }
@@ -65,8 +78,8 @@ export function SessionsView({ remote, project, active, version, t, indexEnabled
     } catch (error) { setStatus(showError(error)) }
   }
 
-  return <section className="am-section am-sessions" data-reading={selected ? 'true' : undefined}>
-    <div className="am-session-list">
+  return <section className="am-section am-sessions">
+    <div className="am-session-filters">
       <div className="am-toolbar">
         <Search label={t('Search sessions', '搜索会话')} value={search} change={setSearch} />
         <Select label="Agent" value={agent ?? ''} options={[{ id: '', label: t('All agents', '全部 Agent') }, ...agentOptions()]}
@@ -76,49 +89,68 @@ export function SessionsView({ remote, project, active, version, t, indexEnabled
       </div>
       <div className="am-row am-session-controls">
         <span className="am-status-line"><Switch label={t('Search message bodies locally', '在本机搜索消息正文')} checked={indexEnabled} onChange={enabled => void changeIndex(enabled)} />{t('Search message bodies locally', '在本机搜索消息正文')}</span>
-        {!project && <Select label={t('Group sessions', '会话分组')} value={group} options={[{ id: 'date', label: t('By date', '按时间') }, { id: 'project', label: t('By project', '按项目') }]} change={setGroup} />}
+        <Select label={t('Group sessions', '会话分组')} value={group} options={[{ id: 'date', label: t('By date', '按时间') }, { id: 'project', label: t('By project', '按项目') }]} change={value => { setGroup(value); setOffset(0); select(undefined) }} />
         <Button type="button" variant="outline" onClick={() => { setOffset(0); setReload(value => value + 1) }}>{t('Rescan', '重新扫描')}</Button>
       </div>
-      {list.loading && <Feedback>{indexEnabled && query ? t('Updating the local index and searching…', '正在更新本机索引并搜索…') : t('Reading sessions…', '正在读取会话…')}</Feedback>}
-      {list.error && <Feedback error>{list.error}</Feedback>}
-      {list.value?.errors.map(item => <Feedback key={item.agent} error><AgentLabel agent={item.agent} /> · {item.message}</Feedback>)}
-      {[...groups].map(([label, items]) => <section className="am-session-group" key={label}><h3>{label}</h3><ul className="am-list">
-        {items.map(item => <li key={item.key}><Button type="button" className="am-list-row am-session-row" aria-current={selected === item.key ? 'true' : undefined} onClick={() => select(item.key)}>
-          <span><strong>{item.title}</strong>{item.summary && <small>{item.summary}</small>}<small><AgentLabel agent={item.agent} />{item.archived && ' · ' + t('Archived', '已归档')}</small></span>
-        </Button></li>)}
-      </ul></section>)}
-      {!groups.size && !list.loading && <Empty>{t('No matching local sessions.', '没有匹配的本机会话。')}</Empty>}
-      {(list.value?.next !== null && list.value?.next !== undefined || offset > 0) && <div className="am-actions">
-        <Button variant="outline" type="button" disabled={!offset} onClick={() => setOffset(value => Math.max(0, value - 60))}>{t('Previous page', '上一页')}</Button>
-        <Button variant="outline" type="button" disabled={list.value?.next == null} onClick={() => setOffset(list.value?.next ?? offset)}>{t('Next page', '下一页')}</Button>
-      </div>}
     </div>
-    {selected && <div className="am-reader" ref={reader} tabIndex={-1} aria-label={t('Session reader', '会话阅读器')}>
-      <Button variant="outline" type="button" onClick={() => select(undefined)}>{t('Back to sessions', '返回会话列表')}</Button>
-      {session.error && <Feedback error>{session.error}</Feedback>}
-      {session.loading && <Feedback>{t('Reading transcript…', '正在读取会话正文…')}</Feedback>}
-      {session.value?.session.key === selected && <article>
-        <h2>{session.value.session.title}</h2>
-        <p className="am-muted am-status-line"><AgentLabel agent={session.value.session.agent} /> · {date(session.value.session.updatedAt)}</p>
-        {session.value.session.cwd && <code className="am-path">{session.value.session.cwd}</code>}
-        <div className="am-actions am-reader-actions">
-          {session.value.nativeId && <Button variant="primary" type="button" onClick={() => openSession(session.value!.nativeId!)}>{t('Continue in DSH', '在 DSH 继续')}</Button>}
-          {session.value.canLaunch && <Button type="button" variant="primary" onClick={() => void unwrap(remote.command({ action: 'resumeSession', key: selected })).then(outcome => setStatus(outcome.message), error => setStatus(showError(error)))}>{t('Continue in Terminal', '在终端继续')}</Button>}
-          {session.value.command && <Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(session.value!.command!).then(() => setStatus(t('Resume command copied', '恢复命令已复制')), error => setStatus(showError(error)))}>{t('Copy resume command', '复制恢复命令')}</Button>}
-          <Button type="button" variant="outline" onClick={() => void exportSession(selected, session.value!.session.title)}>{t('Export Markdown', '导出 Markdown')}</Button>
+    <div className="am-session-layout" data-grouped={byProject || undefined}>
+      {byProject && <aside className="am-projects am-session-projects" aria-label={t('Session projects', '会话项目')}>
+        <Search label={t('Search session projects', '搜索会话项目')} value={projectSearch} change={setProjectSearch} />
+        <ul className="am-project-list">{projects.map(item => <li key={item.path ?? ''}>
+          <Button className="am-project-row" icon={<IconFolderOpenOutlineRegular size={16} />} title={item.path ?? projectLabel(null)}
+            aria-current={(current?.selectedProject !== undefined ? current.selectedProject : directory) === item.path ? 'true' : undefined}
+            aria-label={projectLabel(item.path) + (item.path ? ' · ' + item.path : '')}
+            onClick={() => { setDirectory(item.path); setOffset(0); select(undefined) }}>
+            <span>{projectLabel(item.path)} <span className="am-project-count">{item.count}</span>{item.path && <small>{item.path}</small>}</span>
+          </Button>
+        </li>)}</ul>
+        {!projects.length && !list.loading && <Empty>{t('No matching projects.', '没有匹配的项目。')}</Empty>}
+      </aside>}
+      <div className="am-session-main" data-reading={!!selected || undefined}>
+        <div className="am-session-list">
+          {byProject && current?.selectedProject !== undefined && <h2>{projectLabel(current.selectedProject)}</h2>}
+          {list.loading && <Feedback>{indexEnabled && query ? t('Updating the local index and searching…', '正在更新本机索引并搜索…') : t('Reading sessions…', '正在读取会话…')}</Feedback>}
+          {list.error && <Feedback error>{list.error}</Feedback>}
+          {list.value?.errors.map(item => <Feedback key={item.agent} error><AgentLabel agent={item.agent} /> · {item.message}</Feedback>)}
+          {[...groups].map(([label, items]) => <section className="am-session-group" key={label}><h3>{label}</h3><ul className="am-list">
+            {items.map(item => <li key={item.key}><Button type="button" className="am-list-row am-session-row" aria-current={selected === item.key ? 'true' : undefined} onClick={() => select(item.key)}>
+              <span><strong>{item.title}</strong>{item.summary && <small>{item.summary}</small>}<small><AgentLabel agent={item.agent} />{item.archived && ' · ' + t('Archived', '已归档')}</small></span>
+            </Button></li>)}
+          </ul></section>)}
+          {!groups.size && !list.loading && !!current && <Empty>{t('No matching local sessions.', '没有匹配的本机会话。')}</Empty>}
+          {(current?.next !== null && current?.next !== undefined || offset > 0) && <div className="am-actions">
+            <Button variant="outline" type="button" disabled={!offset} onClick={() => setOffset(value => Math.max(0, value - 60))}>{t('Previous page', '上一页')}</Button>
+            <Button variant="outline" type="button" disabled={current?.next == null} onClick={() => setOffset(current?.next ?? offset)}>{t('Next page', '下一页')}</Button>
+          </div>}
         </div>
-        {status && <Feedback>{status}</Feedback>}
-        {session.value.truncated && <Feedback>{t('The local reader reached its display limit. Open the original session for the complete transcript.', '已达到阅读器显示上限。完整记录可在原 Agent 中查看。')}</Feedback>}
-        <div className="am-toolbar">
-          <Search label={t('Find in session', '在会话中查找')} value={readerSearch} change={setReaderSearch} />
-          <Select value={readerFilter} label={t('Message types', '消息类型')} change={setReaderFilter}
-            options={[{ id: 'all', label: t('All messages', '全部消息') }, { id: 'dialogue', label: t('Dialogue', '对话') }, { id: 'changes', label: t('Changes', '文件改动') }]} />
-        </div>
-        <TranscriptView messages={session.value.messages.filter(message =>
-          (readerFilter === 'all' || (readerFilter === 'changes' ? message.role === 'change' : message.role === 'user' || message.role === 'assistant')) &&
-          message.text.toLocaleLowerCase().includes(readerSearch.toLocaleLowerCase()))} t={t} />
-      </article>}
-    </div>}
+        {selected && <div className="am-reader" ref={reader} tabIndex={-1} aria-label={t('Session reader', '会话阅读器')}>
+          <Button variant="outline" type="button" onClick={() => select(undefined)}>{t('Back to sessions', '返回会话列表')}</Button>
+          {session.error && <Feedback error>{session.error}</Feedback>}
+          {session.loading && <Feedback>{t('Reading transcript…', '正在读取会话正文…')}</Feedback>}
+          {session.value?.session.key === selected && <article>
+            <h2>{session.value.session.title}</h2>
+            <p className="am-muted am-status-line"><AgentLabel agent={session.value.session.agent} /> · {date(session.value.session.updatedAt)}</p>
+            {session.value.session.cwd && <code className="am-path">{session.value.session.cwd}</code>}
+            <div className="am-actions am-reader-actions">
+              {session.value.nativeId && <Button variant="primary" type="button" onClick={() => openSession(session.value!.nativeId!)}>{t('Continue in DSH', '在 DSH 继续')}</Button>}
+              {session.value.canLaunch && <Button type="button" variant="primary" onClick={() => void unwrap(remote.command({ action: 'resumeSession', key: selected })).then(outcome => setStatus(outcome.message), error => setStatus(showError(error)))}>{t('Continue in Terminal', '在终端继续')}</Button>}
+              {session.value.command && <Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(session.value!.command!).then(() => setStatus(t('Resume command copied', '恢复命令已复制')), error => setStatus(showError(error)))}>{t('Copy resume command', '复制恢复命令')}</Button>}
+              <Button type="button" variant="outline" onClick={() => void exportSession(selected, session.value!.session.title)}>{t('Export Markdown', '导出 Markdown')}</Button>
+            </div>
+            {status && <Feedback>{status}</Feedback>}
+            {session.value.truncated && <Feedback>{t('The local reader reached its display limit. Open the original session for the complete transcript.', '已达到阅读器显示上限。完整记录可在原 Agent 中查看。')}</Feedback>}
+            <div className="am-toolbar">
+              <Search label={t('Find in session', '在会话中查找')} value={readerSearch} change={setReaderSearch} />
+              <Select value={readerFilter} label={t('Message types', '消息类型')} change={setReaderFilter}
+                options={[{ id: 'all', label: t('All messages', '全部消息') }, { id: 'dialogue', label: t('Dialogue', '对话') }, { id: 'changes', label: t('Changes', '文件改动') }]} />
+            </div>
+            <TranscriptView messages={session.value.messages.filter(message =>
+              (readerFilter === 'all' || (readerFilter === 'changes' ? message.role === 'change' : message.role === 'user' || message.role === 'assistant')) &&
+              message.text.toLocaleLowerCase().includes(readerSearch.toLocaleLowerCase()))} t={t} />
+          </article>}
+        </div>}
+      </div>
+    </div>
   </section>
 }
 

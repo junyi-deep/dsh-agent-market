@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { directory } from './files.ts'
 
@@ -18,4 +18,18 @@ export async function openMacTerminal(command: string, cwd: string) {
   await directory(cwd)
   try { await execute('/usr/bin/osascript', ['-e', terminal, command], { timeout: 12_000 }) }
   catch { throw new Error('Terminal could not open. Copy the resume command to continue.') }
+}
+
+
+export async function openLocalPath(path: string, folder: boolean) {
+  if (process.platform === 'darwin') {
+    await execute('/usr/bin/open', [path], { timeout: 8000 })
+    return
+  }
+  if (process.platform !== 'win32') throw new Error('Opening local resources requires macOS or Windows')
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(folder ? 'explorer.exe' : 'notepad.exe', [path], { detached: true, stdio: 'ignore' })
+    child.once('error', reject)
+    child.once('spawn', () => { child.unref(); resolve() })
+  })
 }

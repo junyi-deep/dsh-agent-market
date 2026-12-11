@@ -27,7 +27,7 @@ DSH 提供界面和本机 Host。DSH、Claude Code、Codex、OpenCode 和 Pi 都
 - 首版覆盖 DSH、Claude Code、Codex、OpenCode 和 Pi。
 - 首版包含用户级和项目级。每项操作以目标 Agent 及版本实际支持的范围为准。
 - 用户级直接列出个人配置。项目级左栏可以搜索 DSH Workspace 和选中的本机目录，右侧显示该项目的资源。两种范围直接标记当前配置的生效状态。
-- MCP 与 Skills 保存在统一资产库并按目标发布。插件由各 Agent 的原生机制管理。提示词提供模板库和指令文件差异预览。
+- MCP、Skills 和提示词使用同一种表格，通过复选框应用到各 Agent。共用配置显示影响范围和差异。插件由各 Agent 的原生机制管理。
 - 五个 Agent 的项目级 MCP 均只在指定项目使用。外部 Agent 读各自的原生项目配置。DSH 由 Agent Market 提供项目级配置接入。DSH 用户级 MCP 和当前 profile 安装的插件在同一运行环境内跨项目生效，项目页显示这些来源。
 - 外部会话支持跨 Agent 搜索、阅读、Markdown 导出和原生续接。会话源为只读，原生归档状态可见。正文索引默认关闭，可由用户在本机开启。
 - CC Switch 是功能和实现参考。插件界面沿用宿主 DSH 的组件与主题。

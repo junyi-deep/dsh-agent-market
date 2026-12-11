@@ -3,8 +3,8 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { randomUUID } from 'node:crypto'
-import { mkdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, rm, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -14,8 +14,10 @@ import { Changes } from './changes.ts'
 import { cliEnvironment } from './cli.ts'
 import { ProjectMcp } from './dsh.ts'
 import { directory, readText, record } from './files.ts'
-import { Inventory, openCodeMajor } from './inventory.ts'
+import { Inventory, locationId, openCodeMajor } from './inventory.ts'
 import { importMcpText, mcpDisplay, renderMcp, resolveMcpCwd, resolveRefs } from './mcp.ts'
+import { promptBlock, removePrompt } from './prompt.ts'
+import { openLocalPath } from './terminal.ts'
 import { Plugins } from './plugins.ts'
 import { dshProjectFile, getRoots } from './roots.ts'
 import { Sessions } from './sessions.ts'
@@ -65,28 +67,52 @@ class AgentMarket extends TypertRemoteService {
     const { project, values, errors } = await this.inventory.collect(c.selection.parse(request), await this.openVersion(signal), signal)
     const workspaces = this.ctx.get('workspaceRegistry')?.list().map(ws => ({ path: ws.path, title: ws.title })) ?? []
     const trusted = project ? this.scoped.isTrusted(project, await readText(dshProjectFile(project)).catch(() => null)) : false
-    const assets = [...this.store.table('assets').entries()].map(([, item]) => item.kind === 'mcp'
-      ? { ...item, spec: c.mcp.parse(mcpDisplay(item.spec)) } : item)
-    const locations = values.map(({ view }) => ({
-      ...view,
-      conflict: view.kind === 'mcp' && this.inventory.conflicts(values, view.name),
-      status: view.agent === 'dsh' && view.kind === 'mcp' && view.scope === 'project' && !trusted && view.status === 'configured' ? 'pending' as const : view.status,
-      assetId: view.kind === 'skill'
-        ? this.store.table('skills').get(join(view.path, '..'))?.assetId ?? assets.find(item => item.kind === 'skill' && item.name === view.name)?.id
-        : view.kind === 'mcp' ? assets.find(item => item.kind === 'mcp' && item.name === view.name)?.id : undefined,
-    }))
+    const records = [...this.store.table('assets').entries()].map(([, item]) => item)
+    const locations = values.flatMap<c.Location>(({ view, instruction }) => {
+      const base = view.scope === 'project' ? project : null
+      const matching = records.filter(item => item.project === base || item.project === undefined)
+      if (instruction !== undefined) {
+        let native = instruction
+        const applied = records.flatMap(item => {
+          if (item.kind !== 'prompt') return []
+          try {
+            if (!promptBlock(instruction, item.id)) return []
+            native = removePrompt(native, item.id)
+            return [{ ...view, id: locationId(view.agent, 'prompt', view.path, item.id), name: item.name, assetId: item.id }]
+          } catch { return [] }
+        })
+        return native.trim() ? [...applied, { ...view, writable: false }] : applied
+      }
+      return [{
+        ...view,
+        conflict: view.kind === 'mcp' && this.inventory.conflicts(values, view.name),
+        status: view.agent === 'dsh' && view.kind === 'mcp' && view.scope === 'project' && !trusted && view.status === 'configured' ? 'pending' as const : view.status,
+        assetId: view.kind === 'skill' ? this.store.table('skills').get(dirname(view.path))?.assetId ??
+          matching.find(item => item.kind === 'skill' && item.name === view.name)?.id
+          : matching.find(item => item.kind === 'mcp' && item.name === view.name)?.id,
+      }]
+    })
+    const linked = new Set(locations.map(row => row.assetId))
+    const assets = records.filter(item => (item.project ?? null) === project || linked.has(item.id)).map(item => item.kind === 'mcp'
+      ? { kind: item.kind, id: item.id, name: item.name, project: item.project, spec: c.mcp.parse(mcpDisplay(item.spec)) } : item)
     return { project, workspaces, locations, assets, errors, bodySearch: this.history.indexing, projectMcpTrusted: trusted }
   }
 
   async preview(request: c.PreviewRequest, signal?: AbortSignal) {
     this.owner('preview')
-    return this.changes.preview(c.previewRequest.parse(request), await this.openVersion(signal), signal)
+    const input = c.previewRequest.parse(request)
+    if (input.kind === 'mcp' && input.draft) {
+      const previous = input.assetId ? this.store.table('assets').get(input.assetId) : undefined
+      if (previous?.kind !== 'mcp') throw new Error('MCP definition was removed')
+      input.draft = rehydrate(input.draft, previous.spec)
+    }
+    return this.changes.preview(input, await this.openVersion(signal), signal)
   }
 
   async command(request: c.Command, signal?: AbortSignal): Promise<c.Outcome> {
     this.owner('command')
     const input = c.command.parse(request)
-    if (input.action === 'inspect' || input.action === 'testMcp' || input.action === 'exportSession' || input.action === 'resumeSession') return this.execute(input, signal)
+    if (input.action === 'openResource' || input.action === 'inspect' || input.action === 'testMcp' || input.action === 'exportSession' || input.action === 'resumeSession') return this.execute(input, signal)
     return this.serialize(() => this.execute(input, signal))
   }
 
@@ -119,64 +145,78 @@ class AgentMarket extends TypertRemoteService {
   private async execute(input: c.Command, signal?: AbortSignal): Promise<c.Outcome> {
     signal?.throwIfAborted()
     const assets = this.store.table('assets')
+    const base = 'project' in input && input.project ? await directory(input.project) : null
     switch (input.action) {
       case 'saveMcp': {
         const existing = input.id ? assets.get(input.id) : undefined
         if (input.id && existing?.kind !== 'mcp') throw new Error('MCP definition was removed')
         const spec = existing?.kind === 'mcp' ? rehydrate(input.spec, existing.spec) : input.spec
-        await this.saveMcp(input.name, spec, true, input.id)
-        return { message: 'MCP saved to the library' }
+        if (existing?.kind === 'mcp' && existing.name !== input.name) throw new Error('An existing MCP name cannot be changed')
+        const id = await this.saveMcp(input.name, spec, true, input.id, base)
+        return { id, message: 'MCP saved' }
       }
       case 'importText': {
         const items = importMcpText(input.body)
         let imported = 0
-        for (const item of items) if (await this.saveMcp(item.name, item.spec, input.overwrite)) imported++
+        for (const item of items) if (await this.saveMcp(item.name, item.spec, input.overwrite, undefined, base)) imported++
         return { message: String(imported) + ' MCP definition(s) imported' }
       }
       case 'importNative': {
         const entry = await this.inventory.locate(input.id, input.project, await this.openVersion(signal), signal)
-        if (entry.mcp?.spec) await this.saveMcp(c.name.parse(entry.mcp.name), entry.mcp.spec, false)
-        else if (entry.skillDirectory) await this.storeSkill(await directory(entry.skillDirectory), entry.skillDirectory)
-        else if (entry.view.kind === 'prompt') {
-          const body = await readText(entry.view.path, 512_000)
-          if (body === null) throw new Error('Instruction file is missing')
-          const id = randomUUID()
-          await assets.put(id, { id, kind: 'prompt', name: entry.view.name, body })
-        } else throw new Error('This resource does not support import')
-        return { message: 'Resource imported into the library' }
+        const scope = entry.view.scope === 'project' ? base : null
+        if (entry.mcp?.spec) {
+          const id = await this.saveMcp(c.name.parse(entry.mcp.name), entry.mcp.spec, false, undefined, scope)
+          return { id }
+        }
+        if (entry.skillDirectory) {
+          const id = await this.storeSkill(await directory(entry.skillDirectory), entry.skillDirectory, scope)
+          return { id }
+        }
+        throw new Error('This resource does not support import')
       }
       case 'importSkill': {
         const dir = await directory(input.path)
-        return { message: 'Skill imported: ' + await this.storeSkill(dir, dir) }
+        return { id: await this.storeSkill(dir, dir, base), message: 'Skill added' }
       }
       case 'gitSkill': {
-        const skill = await importGitSkill(input.url, input.ref, input.directory, (folder, revision) =>
-          this.storeSkill(folder, input.url, { ref: input.ref, directory: input.directory, revision }), signal)
-        return { message: 'Skill imported: ' + skill }
+        const id = await importGitSkill(input.url, input.ref, input.directory, (folder, revision) =>
+          this.storeSkill(folder, input.url, base, { ref: input.ref, directory: input.directory, revision }), signal)
+        return { id, message: 'Skill added' }
       }
       case 'updateSkill': {
         const existing = assets.get(input.id)
-        if (existing?.kind !== 'skill') throw new Error('Skill is missing from the library')
+        if (existing?.kind !== 'skill') throw new Error('Skill is missing')
         if (existing.gitRef !== undefined) {
           await importGitSkill(existing.source, existing.gitRef, existing.gitDirectory ?? '', (folder, revision) =>
-            this.storeSkill(folder, existing.source, { ref: existing.gitRef ?? '', directory: existing.gitDirectory ?? '', revision }), signal)
-        } else await this.storeSkill(await directory(existing.source), existing.source)
-        return { message: 'Library updated. Preview a new publication to update installed copies.' }
+            this.storeSkill(folder, existing.source, existing.project ?? null, { ref: existing.gitRef ?? '', directory: existing.gitDirectory ?? '', revision }), signal)
+        } else await this.storeSkill(await directory(existing.source), existing.source, existing.project ?? null)
+        return { message: 'Skill source updated' }
       }
       case 'savePrompt': {
         const id = input.id ?? randomUUID()
-        if (input.id && assets.get(input.id)?.kind !== 'prompt') throw new Error('Template was removed')
-        await assets.put(id, { kind: 'prompt', id, name: input.title, body: input.body })
-        return { message: 'Template saved' }
+        const existing = assets.get(id)
+        if (input.id && existing?.kind !== 'prompt') throw new Error('Prompt was removed')
+        if (/<!-- \/?agent-market:/.test(input.body)) throw new Error('Prompt text contains reserved ownership markers')
+        await assets.put(id, { kind: 'prompt', id, project: existing ? existing.project : base, name: input.title, body: input.body })
+        return { id, message: 'Prompt saved' }
       }
       case 'deleteAsset': {
         const existing = assets.get(input.id)
         if (existing?.kind === 'skill') {
-          if ([...this.store.table('skills').entries()].some(([, item]) => item.assetId === input.id)) throw new Error('Remove managed skill copies before removing this library entry')
+          if ([...this.store.table('skills').entries()].some(([, item]) => item.assetId === input.id)) throw new Error('Uninstall this skill from its remaining Agents first')
           await assets.delete(input.id)
           await rm(join(this.dataDir, 'skills', existing.id), { recursive: true, force: true })
         } else await assets.delete(input.id)
-        return { message: 'Removed from the library' }
+        return { message: 'Removed' }
+      }
+      case 'openResource': {
+        const entry = input.locationId ? await this.inventory.locate(input.locationId, base, await this.openVersion(signal), signal) : undefined
+        const item = input.assetId ? assets.get(input.assetId) : undefined
+        const path = entry && entry.view.kind !== 'mcp' ? (input.folder ? dirname(entry.view.path) : entry.view.path)
+          : item?.kind === 'skill' ? join(this.dataDir, 'skills', item.id, item.digest, input.folder ? '' : 'SKILL.md') : undefined
+        if (!path || !(await stat(path))[input.folder ? 'isDirectory' : 'isFile']()) throw new Error('Resource path no longer exists')
+        await openLocalPath(path, input.folder)
+        return {}
       }
       case 'inspect': {
         const entry = await this.inventory.locate(input.id, input.project, await this.openVersion(signal), signal)
@@ -208,24 +248,27 @@ class AgentMarket extends TypertRemoteService {
     }
   }
 
-  private async saveMcp(name: string, spec: c.Mcp, overwrite: boolean, id?: string) {
+  private async saveMcp(name: string, spec: c.Mcp, overwrite: boolean, id: string | undefined, project: string | null) {
     const assets = this.store.table('assets')
-    const match = [...assets.entries()].find(([, entry]) => entry.kind === 'mcp' && entry.name === name)?.[1]
-    if (match && !overwrite) return false
-    if (match && id && match.id !== id) throw new Error('Name already exists in the library')
+    const existing = id ? assets.get(id) : undefined
+    const match = [...assets.entries()].find(([, entry]) => entry.kind === 'mcp' && entry.name === name && (entry.project ?? null) === project)?.[1]
+    if (match && !overwrite) return undefined
+    if (match && id && match.id !== id) throw new Error('An MCP already uses this name')
     const key = id ?? match?.id ?? randomUUID()
-    await assets.put(key, { kind: 'mcp', id: key, name, spec })
-    return true
+    const previous = existing ?? match
+    await assets.put(key, { kind: 'mcp', id: key, project: previous ? previous.project : project,
+      name, spec, detached: previous?.kind === 'mcp' ? previous.detached : undefined })
+    return key
   }
 
-  private async storeSkill(folder: string, source: string, git?: { ref: string; directory: string; revision: string }): Promise<string> {
+  private async storeSkill(folder: string, source: string, project: string | null, git?: { ref: string; directory: string; revision: string }): Promise<string> {
     const assets = this.store.table('assets')
     const manifest = await skillManifest(join(folder, 'SKILL.md'))
     const digest = await digestBundle(folder)
     if (!digest) throw new Error('Skill is missing')
-    const existing = [...assets.entries()].find(([, item]) => item.kind === 'skill' && item.name === manifest.name)?.[1]
+    const existing = [...assets.entries()].find(([, item]) => item.kind === 'skill' && item.name === manifest.name && (item.project ?? null) === project)?.[1]
     if (existing?.kind === 'skill' && (existing.source !== source || existing.gitDirectory !== git?.directory)) {
-      throw new Error('The library already contains a skill of the same name from another source')
+      throw new Error('A skill of the same name already exists from another source')
     }
     const key = existing?.id ?? randomUUID()
     const destination = join(this.dataDir, 'skills', key, digest)
@@ -234,9 +277,9 @@ class AgentMarket extends TypertRemoteService {
       const copied = await saveBundle(folder, destination)
       if (copied.digest !== digest) throw new Error('Source changed during import')
     }
-    await assets.put(key, { kind: 'skill', id: key, name: manifest.name, description: manifest.description,
+    await assets.put(key, { kind: 'skill', id: key, project, name: manifest.name, description: manifest.description,
       digest, source, gitRef: git?.ref, gitDirectory: git?.directory, gitRevision: git?.revision })
-    return manifest.name
+    return key
   }
 }
 
@@ -261,7 +304,7 @@ async function probe(spec: c.Mcp, cwd: string, signal?: AbortSignal) {
   const env = (source: Record<string, string> | undefined) => Object.fromEntries(Object.entries(source ?? {}).map(([key, value]) => [key, resolveRefs(value)]))
   const transport = spec.transport === 'stdio' ? new StdioClientTransport({
     command: resolveRefs(spec.command), args: spec.args?.map(resolveRefs), cwd: resolveMcpCwd(spec.cwd, cwd),
-    env: { ...Object.fromEntries(Object.entries(cliEnvironment()).filter(([key, value]) => ['path', 'pathExt', 'systemroot', 'comspec', 'home', 'userprofile', 'temp', 'tmp'].some(entry => entry.toLowerCase() === key.toLowerCase()) && typeof value === 'string')) as Record<string, string>, ...env(spec.env) },
+    env: { ...Object.fromEntries(Object.entries(cliEnvironment()).filter(([key, value]) => ['path', 'pathext', 'systemroot', 'comspec', 'home', 'userprofile', 'temp', 'tmp'].some(entry => entry.toLowerCase() === key.toLowerCase()) && typeof value === 'string')) as Record<string, string>, ...env(spec.env) },
     stderr: 'pipe',
   }) : new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers: {
     ...env(spec.headers), ...(spec.bearerEnv ? { Authorization: 'Bearer ' + resolveRefs('$' + '{' + spec.bearerEnv + '}') } : {}),

@@ -10,7 +10,7 @@ import { skillManifest } from './skills.ts'
 import { cliVersion } from './cli.ts'
 
 type Agent = Location['agent']
-export interface Entry { view: Location; mcp?: NativeMcp; skillDirectory?: string }
+export interface Entry { view: Location; mcp?: NativeMcp; skillDirectory?: string; instruction?: string }
 export const locationId = (ag: Agent, kind: Location['kind'], path: string, name: string) => hash([ag, kind, path, name].join('\0'))
 
 export async function openCodeMajor(signal?: AbortSignal): Promise<1 | 2> {
@@ -90,6 +90,7 @@ export class Inventory {
               values.push({ mcp: item, view: {
                 id: locationId(ag, 'mcp', doc.path, item.name), agent: ag, scope, path: doc.path, kind: 'mcp', name: item.name,
                 status: profileWins ? 'overridden' : !item.spec ? 'unsupported' : !item.enabled ? 'disabled' : base || selection.scope !== 'effective' ? 'configured' : 'inherited',
+                active: Boolean(item.spec && item.enabled),
                 runtime: ag === 'dsh' && !base ? this.ctx.get('mcpManager')?.list().find(x => x.name === item.name)?.status.state : undefined,
                 writable: doc.writable,
                 description: doc.writable ? undefined : 'Native override',
@@ -110,7 +111,7 @@ export class Inventory {
                 }
                 values.push({ skillDirectory: path === source ? undefined : source, view: {
                   id: locationId(ag, 'skill', path, manifest.name), agent: ag, scope, path, kind: 'skill', name: manifest.name,
-                  status: base || selection.scope !== 'effective' ? 'configured' : 'inherited', description: manifest.description, writable: false,
+                  status: base || selection.scope !== 'effective' ? 'configured' : 'inherited', description: manifest.description, writable: item.isDirectory() || item.isSymbolicLink(),
                 } })
               } catch (error) {
                 if (!(error instanceof Error) || !/SKILL.md is missing/.test(error.message)) {
@@ -124,7 +125,7 @@ export class Inventory {
             const content = await readText(path)
             if (content === null) continue
             const name = basename(path)
-            values.push({ view: {
+            values.push({ instruction: content, view: {
               id: locationId(ag, 'prompt', path, name), agent: ag, scope, path, kind: 'prompt', name,
               status: codexOverride ? 'overridden' : base || selection.scope !== 'effective' ? 'configured' : 'inherited', writable: true,
             } })
@@ -150,7 +151,8 @@ export class Inventory {
 
   async locate(id: string, project: string | null, version: 1 | 2, signal?: AbortSignal): Promise<Entry> {
     const { values } = await this.collect({ project, scope: 'effective' }, version, signal)
-    const row = values.find(item => item.view.id === id)
+    const row = values.find(item => item.view.id === id || (item.instruction &&
+      [...item.instruction.matchAll(/<!-- agent-market:([a-f0-9-]+) -->/g)].some(([, key]) => key && locationId(item.view.agent, 'prompt', item.view.path, key) === id)))
     if (!row) throw new Error('The original resource has changed. Refresh the inventory.')
     return row
   }

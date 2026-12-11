@@ -168,3 +168,78 @@ test('direct writes refuse symlink or junction to another project', async t => {
   await assert.rejects(verifyWritePath(project, join(mount, 'config.toml')), /Linked path/)
   assert.ok((await readlink(mount)).endsWith('second'))
 })
+
+test('unchecking a shared prompt preserves native instructions and other managed prompts', async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'agent-market-prompt-'))
+  t.after(() => rm(tmp, { force: true, recursive: true }))
+  const project = await directory(tmp)
+  const roots = getRoots({}, project)
+  const store = memoryStore()
+  const path = join(project, 'AGENTS.md')
+  const unrelated = 'Existing rules\r\n\r\n'
+  await writeFile(path, unrelated)
+  const changes = new Changes(confirm, new Inventory(confirm, roots), store, project, scoped)
+  const first = { kind: 'prompt', id: 'first', name: 'First', body: 'first body' } as const
+  const second = { kind: 'prompt', id: 'second', name: 'Second', body: 'second body' } as const
+  const target = { project, scope: 'project', agents: ['codex'], kind: 'prompt' } as const
+  for (const item of [first, second]) {
+    await store.table('assets').put(item.id, item)
+    const preview = await changes.preview({ ...target, agents: [...target.agents], assetId: item.id, action: 'apply' }, 2)
+    assert.equal(preview.changes.length, 1)
+    assert.deepEqual(new Set(preview.changes[0]?.agents), new Set(['codex', 'dsh', 'opencode', 'pi']))
+    assert.equal((await changes.apply(preview.id))[0]?.status, 'updated')
+  }
+  const preview = await changes.preview({ ...target, agents: [...target.agents], assetId: first.id, action: 'remove' }, 2)
+  assert.equal((await changes.apply(preview.id))[0]?.status, 'updated')
+  const after = await readFile(path, 'utf8')
+  assert.ok(after.startsWith(unrelated))
+  assert.match(after, /<!-- agent-market:second -->\r\nsecond body\r\n<!-- \/agent-market:second -->/)
+  assert.doesNotMatch(after, /first body|agent-market:first/)
+})
+
+test('removing a linked skill leaves the original folder and its files intact', async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'agent-market-link-'))
+  t.after(() => rm(tmp, { force: true, recursive: true }))
+  const root = await directory(tmp)
+  const roots = getRoots({}, root)
+  const target = join(root, 'original')
+  const path = join(roots.claude, 'skills', 'fixture')
+  const source = join(target, 'SKILL.md')
+  await mkdir(target)
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(source, '---\nname: fixture\ndescription: Fixture skill\n---\n# Fixture\n')
+  await symlink(target, path, process.platform === 'win32' ? 'junction' : 'dir')
+  const inventory = new Inventory(confirm, roots)
+  const store = memoryStore()
+  await store.table('assets').put('skill-record', { id: 'skill-record', kind: 'skill', name: 'fixture',
+    source: target, digest: (await digestBundle(target))!, description: 'Fixture skill' })
+  const { values } = await inventory.collect({ project: null, scope: 'user' }, 2)
+  const location = values.find(({ view }) => view.kind === 'skill' && view.agent === 'claude')?.view
+  assert.ok(location?.writable)
+  const changes = new Changes(confirm, inventory, store, root, scoped)
+  const preview = await changes.preview({ project: null, scope: 'user', agents: ['claude'], kind: 'skill', assetId: 'skill-record',
+    action: 'remove', locationIds: [location.id] }, 2)
+  assert.equal(preview.changes[0]?.error, undefined)
+  assert.equal((await changes.apply(preview.id))[0]?.status, 'updated')
+  await assert.rejects(readlink(path), { code: 'ENOENT' })
+  assert.match(await readFile(source, 'utf8'), /Fixture skill/)
+})
+
+test('unapplying and reapplying a native MCP retains Agent-specific fields', async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'agent-market-mcp-restore-'))
+  t.after(() => rm(tmp, { force: true, recursive: true }))
+  const project = await directory(tmp)
+  const roots = getRoots({}, project)
+  const store = memoryStore()
+  const path = join(project, '.codex', 'config.toml')
+  await mkdir(dirname(path))
+  await writeFile(path, '[mcp_servers.docs]\ncommand = "node"\nenabled_tools = ["find"]\n')
+  await store.table('assets').put('mcp-record', { kind: 'mcp', id: 'mcp-record', name: 'docs', spec: { transport: 'stdio', command: 'node' } })
+  const changes = new Changes(confirm, new Inventory(confirm, roots), store, project, scoped)
+  const input = { project, scope: 'project', kind: 'mcp', name: 'docs', assetId: 'mcp-record' } as const
+  for (const action of ['remove', 'publish'] as const) {
+    const preview = await changes.preview({ ...input, agents: ['codex'], action }, 2)
+    assert.equal((await changes.apply(preview.id))[0]?.status, 'updated')
+  }
+  assert.deepEqual((await readMcpDocument(roots, 'codex', project, 2)).entries.docs, { command: 'node', enabled_tools: ['find'] })
+})
