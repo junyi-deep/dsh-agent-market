@@ -1,9 +1,11 @@
+import { pluginSource } from './plugin-sources.ts'
 import { useCallback, useState } from 'react'
 import type { Agent, PluginMutation } from '../shared/contracts.ts'
 import type { MarketRemote } from '../shared/remote.ts'
 import { AgentLabel, agentLabels, agentOptions, Button, Checkbox, Dialog, EffectiveMark, Empty, Feedback, Input, Search, Select, Switch, Tabs, showError, unwrap, useRead, type T } from './ui.tsx'
 
-export function NativePlugins({ remote, project, scope, version, active, t, openDshPlugins }: {
+export function NativePlugins({ remote, project, scope, version, active, t, openDshPlugins, running, runPlugin }: {
+  running: boolean; runPlugin: (input: PluginMutation) => Promise<void>
   remote: MarketRemote; project: string | null; scope: 'user' | 'project'; version: number; active: boolean; t: T; openDshPlugins?: () => void
 }) {
   const [agent, setAgent] = useState<Agent>('dsh')
@@ -11,14 +13,16 @@ export function NativePlugins({ remote, project, scope, version, active, t, open
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<PluginMutation>()
   const [message, setMessage] = useState<{ value: string; error?: boolean }>()
-  const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const busy = saving || running
+  const [selected, setSelected] = useState<string>()
   const [reload, setReload] = useState(0)
   const load = useCallback(async (signal: AbortSignal) => {
     void version; void reload
-    return { agent, result: await unwrap(remote.plugins({ agent, project, scope, discovery }, signal)) }
+    return { agent, discovery, result: await unwrap(remote.plugins({ agent, project, scope, discovery }, signal)) }
   }, [remote, agent, project, scope, discovery, version, reload])
   const data = useRead(active ? load : null)
-  const value = data.value?.agent === agent ? data.value.result : undefined
+  const value = data.value?.agent === agent && data.value.discovery === discovery ? data.value.result : undefined
   const writeScope = scope === 'project' ? 'project' : 'user'
   const label = (action: PluginMutation['action']) => ({
     install: t('Install', '安装'), remove: t('Uninstall', '卸载'), update: t('Update', '更新'),
@@ -28,7 +32,13 @@ export function NativePlugins({ remote, project, scope, version, active, t, open
   const edit = (action: PluginMutation['action'], id: string, location: 'user' | 'project' = writeScope) =>
     setEditing({ agent, action, project, scope: location, id })
   const apply = async (input: PluginMutation) => {
-    setBusy(true)
+    if (busy) return
+    if (input.action === 'install' || input.action === 'update') {
+      setEditing(undefined)
+      setMessage(undefined)
+      return runPlugin(input)
+    }
+    setSaving(true)
     setMessage(undefined)
     try {
       const outcome = await unwrap(remote.plugin(input))
@@ -36,15 +46,27 @@ export function NativePlugins({ remote, project, scope, version, active, t, open
       setEditing(undefined)
       setReload(value => value + 1)
     } catch (error) { setMessage({ value: showError(error), error: true }) }
-    finally { setBusy(false) }
+    finally { setSaving(false) }
   }
+  const sources = new Map((value?.sources ?? []).map(name => [name, 0]))
+  const entries = value?.entries ?? []
+  for (const item of entries) {
+    const name = pluginSource(agent, item)
+    sources.set(name, (sources.get(name) ?? 0) + 1)
+  }
+  const source = selected !== undefined && sources.has(selected) ? selected : sources.keys().next().value
+  const manage = scope === 'user' && (agent === 'claude' || agent === 'codex')
+  const sourceLabel = (name: string) => name || t('Unspecified source', '未标明来源')
+  const search = query.trim().toLocaleLowerCase()
+  const filtered = entries.filter(item => (!discovery || pluginSource(agent, item) === source) &&
+    [item.title, item.id, item.source].join(' ').toLocaleLowerCase().includes(search))
   return <section className="am-section">
     <div className="am-toolbar">
-      <Select value={agent} label={t('Target Agent', '目标 Agent')} options={agentOptions()} disabled={busy} change={id => { setAgent(id); setMessage(undefined) }} />
+      <Select value={agent} label={t('Target Agent', '目标 Agent')} options={agentOptions()} disabled={saving} change={id => { setAgent(id); setSelected(undefined); setQuery(''); setMessage(undefined) }} />
       <Search label={t('Search plugins', '搜索插件')} change={setQuery} value={query} />
       <div className="am-actions">
         {agent === 'dsh' && openDshPlugins && <Button variant="outline" type="button" onClick={openDshPlugins}>{t('Open DSH Plugins', '打开 DSH 插件页')}</Button>}
-        {value?.installable && <Button variant="primary" type="button" onClick={() => edit('install', '')}>{t('Install plugin', '安装插件')}</Button>}
+        {value?.installable && <Button variant="primary" type="button" disabled={busy} onClick={() => edit('install', '')}>{t('Install plugin', '安装插件')}</Button>}
       </div>
     </div>
     <Tabs id="am-plugin-list" label={t('Plugin sources', '插件来源')} value={discovery ? 'sources' : 'installed'} change={id => setDiscovery(id === 'sources')}
@@ -54,32 +76,46 @@ export function NativePlugins({ remote, project, scope, version, active, t, open
     {data.error && <Feedback error>{data.error}</Feedback>}
     {message && !editing && <Feedback error={message.error}>{message.value}</Feedback>}
     {value?.message && <p className="am-muted">{value.message}</p>}
-    <ul className="am-list">
-      {value?.entries.filter(item => (item.title + ' ' + (item.source ?? '')).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map(item => {
-        const toggle = item.enabled ? 'disable' : 'enable'
-        return <li key={item.id + ':' + item.scope}>
-          <div className="am-list-row am-plugin-row"><span><strong>{item.title}</strong><small>{[item.version, item.source, item.scope === 'project' ? t('Project', '项目级') : t('User / profile', '用户级／Profile')].filter(Boolean).join(' · ')}</small>{item.path && <code>{item.path}</code>}</span>
-            <div className="am-actions">
-              {item.enabled && <EffectiveMark t={t} />}
-              {item.actions.includes(toggle) ? <Switch checked={item.enabled} disabled={busy || data.loading} label={t('Enable ', '启用 ') + item.title}
-                onChange={enabled => void apply({ agent, project, scope: item.scope, id: item.id, action: enabled ? 'enable' : 'disable' })} />
-                : <span className="am-muted">{!item.installed ? t('Available', '可安装') : item.enabled ? t('Enabled', '已启用') : t('Disabled', '已停用')}</span>}
-              {item.actions.filter(action => action !== 'enable' && action !== 'disable').map(action =>
-                <Button size="sm" variant={action === 'install' ? 'outline' : 'ghost'} key={action} disabled={busy} onClick={() => edit(action, item.id, item.scope)}>{label(action)}</Button>)}
-            </div>
-          </div>
-        </li>
-      })}
-    </ul>
-    {value && !value.entries.length && <Empty>{t('No plugins are listed for this Agent and scope.', '此 Agent 和范围下没有插件记录。')}</Empty>}
-    {discovery && value && <section className="am-source-list"><div className="am-row"><h2>{t('Native sources', '原生来源')}</h2>
-      {scope !== 'project' && (agent === 'claude' || agent === 'codex') && <Button type="button" variant="outline" onClick={() => edit('addSource', '')}>{t('Add source', '添加来源')}</Button>}</div>
-      {value.sources.map(source => <div className="am-list-row" key={source}><span>{source}</span>
-        {scope !== 'project' && (agent === 'claude' || agent === 'codex') && <div className="am-actions">
-          <Button variant="outline" type="button" onClick={() => edit('refreshSource', source)}>{t('Refresh', '刷新')}</Button>
-          <Button variant="outline" type="button" onClick={() => edit('removeSource', source)}>{t('Remove', '移除')}</Button>
-        </div>}</div>)}
-    </section>}
+    <div className="am-catalog" data-browse={discovery || undefined}>
+      {discovery && <aside className="am-sources" aria-label={t('Plugin sources', '插件来源')}>
+        <div className="am-row"><h3>{t('Sources', '来源')}</h3>
+          {manage && <Button size="sm" disabled={busy} onClick={() => edit('addSource', '')}>{t('Add source', '添加来源')}</Button>}
+        </div>
+        <div className="am-source-options">{[...sources].map(([name, count]) =>
+          <Button key={name} className="am-source" title={sourceLabel(name)} aria-current={source === name || undefined}
+            onClick={() => { setSelected(name); setQuery('') }}>
+            <span>{sourceLabel(name)}</span><small>{count}</small>
+          </Button>)}</div>
+      </aside>}
+      <div className="am-catalog-main">
+        {discovery && source !== undefined && <div className="am-row am-source-heading">
+          <h3>{sourceLabel(source)}</h3>
+          {manage && value?.sources.includes(source) && <div className="am-actions">
+            <Button size="sm" disabled={busy} onClick={() => edit('refreshSource', source)}>{t('Refresh', '刷新')}</Button>
+            <Button size="sm" disabled={busy} onClick={() => edit('removeSource', source)}>{t('Remove', '移除')}</Button>
+          </div>}
+        </div>}
+        <ul className="am-list" key={JSON.stringify([agent, discovery, source, query])}>
+          {filtered.map(item => {
+            const toggle = item.enabled ? 'disable' : 'enable'
+            return <li key={item.id + ':' + item.scope}>
+              <div className="am-list-row am-plugin-row"><span><strong>{item.title}</strong><small>{[item.version, item.source, item.scope === 'project' ? t('Project', '项目级') : t('User / profile', '用户级／Profile')].filter(Boolean).join(' · ')}</small>{item.path && <code>{item.path}</code>}</span>
+                <div className="am-actions">
+                  {item.enabled && <EffectiveMark t={t} />}
+                  {item.actions.includes(toggle) ? <Switch checked={item.enabled} disabled={busy || data.loading} label={t('Enable ', '启用 ') + item.title}
+                    onChange={enabled => void apply({ agent, project, scope: item.scope, id: item.id, action: enabled ? 'enable' : 'disable' })} />
+                    : <span className="am-muted">{!item.installed ? t('Available', '可安装') : item.enabled ? t('Enabled', '已启用') : t('Disabled', '已停用')}</span>}
+                  {item.actions.filter(action => action !== 'enable' && action !== 'disable').map(action =>
+                    <Button size="sm" variant={action === 'install' ? 'outline' : 'ghost'} key={action} disabled={busy} onClick={() => edit(action, item.id, item.scope)}>{label(action)}</Button>)}
+                </div>
+              </div>
+            </li>
+          })}
+        </ul>
+        {value && !filtered.length && <Empty>{search ? t('No matching plugins.', '没有匹配的插件。') :
+          discovery ? t('No plugins from this source.', '此来源暂无插件。') : t('No installed plugins.', '暂无已安装插件。')}</Empty>}
+      </div>
+    </div>
     </div>
     {editing && <Dialog t={t} title={label(editing.action) + ' · ' + agentLabels[editing.agent]} close={() => { if (!busy) setEditing(undefined) }}>
       <form className="am-form" onSubmit={event => { event.preventDefault(); void apply(editing) }}>

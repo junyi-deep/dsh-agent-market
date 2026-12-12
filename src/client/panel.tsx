@@ -1,11 +1,11 @@
 import { useCallback, useState } from 'react'
 import { IconFolderCloseRegular, IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { type Command, type Outcome, type Snapshot } from '../shared/contracts.ts'
+import { type PluginMutation, type Command, type Outcome, type Snapshot } from '../shared/contracts.ts'
 import type { MarketRemote } from '../shared/remote.ts'
 import { Resources } from './resources.tsx'
 import { NativePlugins } from './plugins.tsx'
 import { SessionsView } from './sessions.tsx'
-import { Button, Confirm, Dialog, Empty, Feedback, Icon, Input, Search, Switch, Tabs, showError, unwrap, useRead, type T } from './ui.tsx'
+import { agentLabels, Button, Confirm, Dialog, Empty, Feedback, Icon, Input, Search, Switch, Tabs, showError, unwrap, useRead, type T } from './ui.tsx'
 
 export interface PanelProps {
   remote: MarketRemote
@@ -27,6 +27,7 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
   const [tab, setTab] = useState<Tab>('mcp')
   const [project, setProject] = useState<string | null>(null)
   const [scope, setScope] = useState<Scope>('user')
+  const [showProjects, setShowProjects] = useState(false)
   const [projectSearch, setProjectSearch] = useState('')
   const [manualProjects, setManualProjects] = useState<Snapshot['workspaces']>([])
   const [confirmTrust, setConfirmTrust] = useState(false)
@@ -44,9 +45,26 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
   const inventory = useRead(active ? receive : null)
   const view = inventory.value ?? empty
   const refresh = () => setRevision(value => value + 1)
+  // Keep the RPC and its result alive when the plugin tab unmounts.
+  const [job, setJob] = useState<{ text: string; running?: boolean; error?: boolean }>()
+  async function runPlugin(input: PluginMutation) {
+    if (job?.running) return
+    const id = input.id.replace(/(https?:\/\/)[^/@ ]+@/gi, '$1').split(/[?#]/)[0]
+    const name = agentLabels[input.agent] + ' · ' + id
+    const action = input.action === 'install' ? t('Installing', '正在安装') : t('Updating', '正在更新')
+    setJob({ text: action + ' · ' + name, running: true })
+    try {
+      const result = await unwrap(remote.plugin(input))
+      setJob({ text: name + ' · ' + (result.message || t('Completed', '已完成')) })
+      refresh()
+    } catch (error) {
+      setJob({ text: name + ' · ' + showError(error), error: true })
+    }
+  }
   const changeContext = (next: string | null, view: Scope) => {
     if (busy || confirmTrust) return
     setStatus(undefined)
+    setShowProjects(false)
     setScope(view)
     setProject(next)
   }
@@ -98,8 +116,8 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
         <Tabs id="am-scope" label={t('Configuration scope', '配置范围')} value={scope} change={next => changeContext(project, next)}
           options={[{ id: 'user', label: t('User', '用户级') }, { id: 'project', label: t('Project', '项目级') }]} />
       </header>
-      <div id="am-scope-panel" role="tabpanel" aria-labelledby={'am-scope-' + scope} className="am-scope" data-project={scope === 'project' || undefined}>
-        {scope === 'project' && <aside className="am-projects" aria-label={t('Projects', '项目')}>
+      <div id="am-scope-panel" role="tabpanel" aria-labelledby={'am-scope-' + scope} className="am-scope" data-collapsed={!!activeProject && !showProjects || undefined} data-project={scope === 'project' || undefined}>
+        {scope === 'project' && <aside id="am-project-picker" className="am-projects" aria-label={t('Projects', '项目')}>
           <Search label={t('Search projects', '搜索项目')} value={projectSearch} change={setProjectSearch} />
           <div className="am-actions">
             <Button size="sm" variant="outline" onClick={() => void choose()}>{t('Choose directory', '选择目录')}</Button>
@@ -120,6 +138,8 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
         </aside>}
         <div className="am-scope-main">
         {activeProject && <div className="am-project-heading">
+          <Button className="am-project-toggle" size="sm" aria-expanded={showProjects} aria-controls="am-project-picker"
+            onClick={() => setShowProjects(open => !open)}>{showProjects ? t('Collapse', '收起') : t('Switch project', '切换项目')}</Button>
           <h2>{projectOptions.find(item => item.path === activeProject)?.title ?? activeProject}</h2>
           <span className="am-muted" title={activeProject}>{activeProject}</span>
         </div>}
@@ -128,11 +148,15 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
             options={[{ id: 'mcp', label: title.mcp }, ...tabs.slice(1).map(id => ({ id, label: title[id] }))]}
             change={value => { if (!busy) { setTab(value); setStatus(undefined) } }} />
         </div>}
+      {job && <div className="am-job" role={job.error ? 'alert' : 'status'} data-error={job.error}>
+        <span>{job.text}</span>
+        {!job.running && <Button size="sm" onClick={() => setJob(undefined)}>{t('Dismiss', '关闭')}</Button>}
+      </div>}
       {status && <Feedback error={status.error}>{status.message}</Feedback>}
       {inventory.error && <Feedback error>{inventory.error}</Feedback>}
       <div id={pending ? undefined : "am-resources-panel"} role={pending ? undefined : "tabpanel"} aria-labelledby={pending ? undefined : "am-resources-" + tab} className="am-view"><div className="am-list-column">
       {pending ? <Empty>{t('Select a project to view its configuration.', '选择项目后查看该项目的配置。')}</Empty>
-        : tab === 'plugins' ? <NativePlugins key={String(project) + scope} remote={remote} project={activeProject} scope={scope} active={active} version={revision} t={t} openDshPlugins={openDshPlugins} />
+        : tab === 'plugins' ? <NativePlugins running={!!job?.running} runPlugin={runPlugin} key={String(project) + scope} remote={remote} project={activeProject} scope={scope} active={active} version={revision} t={t} openDshPlugins={openDshPlugins} />
           : tab === 'sessions' ? <SessionsView key={activeProject ?? 'user'} remote={remote} project={activeProject} active={active} version={revision} t={t} indexEnabled={view.bodySearch} changeIndex={enabled => act({ action: 'bodySearch', enabled })} openSession={openSession} />
             : <>
               <Resources key={scope + ':' + (activeProject ?? '') + ':' + tab} kind={tab} snapshot={visibleView}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Agent, Message, Outcome, Session } from '../shared/contracts.ts'
 import type { MarketRemote } from '../shared/remote.ts'
-import { AgentLabel, agentOptions, Button, Empty, Feedback, saveMarkdown, Search, Select, Switch, showError, unwrap, useRead, type T } from './ui.tsx'
+import { AgentLabel, agentOptions, Button, Empty, Feedback, saveMarkdown, Search, Select, Switch, Tabs, showError, unwrap, useRead, type T } from './ui.tsx'
 
 export function SessionsView({ remote, project, active, version, t, indexEnabled, changeIndex, openSession }: {
   remote: MarketRemote; project: string | null; active: boolean; version: number; t: T; indexEnabled: boolean
@@ -88,14 +88,14 @@ export function SessionsView({ remote, project, active, version, t, indexEnabled
           change={id => { setAgent(id || null); setOffset(0) }} />
         <Select label={t('Archive filter', '归档筛选')} value={archive} change={id => { setArchive(id); setOffset(0) }}
           options={[{ id: 'all', label: t('All archive states', '全部归档状态') }, { id: 'active', label: t('Active', '未归档') }, { id: 'archived', label: t('Archived', '已归档') }]} />
-      </div>
-      <div className="am-row am-session-controls">
-        <span className="am-status-line"><Switch label={t('Search message bodies locally', '在本机搜索消息正文')} checked={indexEnabled} onChange={enabled => void changeIndex(enabled)} />{t('Search message bodies locally', '在本机搜索消息正文')}</span>
-        <Select label={t('Group sessions', '会话分组')} value={group} options={[{ id: 'date', label: t('By date', '按时间') }, { id: 'project', label: t('By project', '按项目') }]} change={value => { setGroup(value); setOffset(0); select(undefined) }} />
         <Button type="button" variant="outline" onClick={() => { setOffset(0); setReload(value => value + 1) }}>{t('Rescan', '重新扫描')}</Button>
       </div>
+      <div className="am-row am-session-controls">
+        <Tabs id="am-group" label={t('Group sessions', '会话分组')} value={group} options={[{ id: 'date', label: t('By date', '按时间') }, { id: 'project', label: t('By project', '按项目') }]} change={value => { setGroup(value); setOffset(0); select(undefined) }} />
+        <span className="am-status-line"><Switch label={t('Search message bodies locally', '在本机搜索消息正文')} checked={indexEnabled} onChange={enabled => void changeIndex(enabled)} />{t('Search message bodies locally', '在本机搜索消息正文')}</span>
+      </div>
     </div>
-    <div className="am-session-layout" data-grouped={byProject || undefined}>
+    <div id="am-group-panel" role="tabpanel" aria-labelledby={'am-group-' + group} className="am-session-layout" data-grouped={byProject || undefined}>
       {byProject && <aside className="am-projects am-session-projects" aria-label={t('Session projects', '会话项目')}>
         <Search label={t('Search session projects', '搜索会话项目')} value={projectSearch} change={setProjectSearch} />
         <ul className="am-project-list">{projects.map(item => <li key={item.path ?? ''}>
@@ -110,23 +110,31 @@ export function SessionsView({ remote, project, active, version, t, indexEnabled
       </aside>}
       <div className="am-session-main" data-reading={!!selected || undefined}>
         <div className="am-session-list">
+          <div className="am-session-scroll" key={JSON.stringify([group, directory, offset, query, agent, archive])}>
           {byProject && current?.selectedProject !== undefined && <h2>{projectLabel(current.selectedProject)}</h2>}
           {list.loading && <Feedback>{indexEnabled && query ? t('Updating the local index and searching…', '正在更新本机索引并搜索…') : t('Reading sessions…', '正在读取会话…')}</Feedback>}
           {list.error && <Feedback error>{list.error}</Feedback>}
           {list.value?.errors.map(item => <Feedback key={item.agent} error><AgentLabel agent={item.agent} /> · {item.message}</Feedback>)}
-          {[...groups].map(([label, items]) => <section className="am-session-group" key={label}><h3>{label}</h3><ul className="am-list">
+          {[...groups].map(([label, items]) => <details open className="am-session-group" key={label}>
+            <summary>{label}<span className="am-project-count">{items.length}</span></summary><ul className="am-list">
             {items.map(item => <li key={item.key}><Button type="button" className="am-list-row am-session-row" aria-current={selected === item.key ? 'true' : undefined} onClick={() => select(item.key)}>
-              <span><strong>{item.title}</strong>{item.summary && <small>{item.summary}</small>}<small><AgentLabel agent={item.agent} />{item.archived && ' · ' + t('Archived', '已归档')}</small></span>
+              <span><strong title={item.title}>{item.title}</strong>{item.summary && <small title={item.summary}>{item.summary}</small>}<small><AgentLabel agent={item.agent} />{item.archived && ' · ' + t('Archived', '已归档')}</small></span>
             </Button></li>)}
-          </ul></section>)}
+          </ul></details>)}
           {!groups.size && !list.loading && !!current && <Empty>{t('No matching local sessions.', '没有匹配的本机会话。')}</Empty>}
+          </div>
           {(current?.next !== null && current?.next !== undefined || offset > 0) && <div className="am-actions">
             <Button variant="outline" type="button" disabled={!offset} onClick={() => setOffset(value => Math.max(0, value - 60))}>{t('Previous page', '上一页')}</Button>
             <Button variant="outline" type="button" disabled={current?.next == null} onClick={() => setOffset(current?.next ?? offset)}>{t('Next page', '下一页')}</Button>
           </div>}
         </div>
-        {selected && <div className="am-reader" ref={reader} tabIndex={-1} aria-label={t('Session reader', '会话阅读器')}>
-          <Button variant="outline" type="button" onClick={() => select(undefined)}>{t('Back to sessions', '返回会话列表')}</Button>
+        {selected && <div className="am-reader" key={selected} ref={reader} tabIndex={-1} aria-label={t('Session reader', '会话阅读器')}>
+          <div className="am-toolbar">
+            <Button variant="outline" type="button" onClick={() => select(undefined)}>{t('Back to sessions', '返回会话列表')}</Button>
+              <Search label={t('Find in session', '在会话中查找')} value={readerSearch} change={setReaderSearch} />
+              <Select value={readerFilter} label={t('Message types', '消息类型')} change={setReaderFilter}
+                options={[{ id: 'all', label: t('All messages', '全部消息') }, { id: 'dialogue', label: t('Dialogue', '对话') }, { id: 'changes', label: t('Changes', '文件改动') }]} />
+          </div>
           {session.error && <Feedback error>{session.error}</Feedback>}
           {session.loading && <Feedback>{t('Reading transcript…', '正在读取会话正文…')}</Feedback>}
           {session.value?.session.key === selected && <article>
@@ -141,11 +149,6 @@ export function SessionsView({ remote, project, active, version, t, indexEnabled
             </div>
             {status && <Feedback>{status}</Feedback>}
             {session.value.truncated && <Feedback>{t('The local reader reached its display limit. Open the original session for the complete transcript.', '已达到阅读器显示上限。完整记录可在原 Agent 中查看。')}</Feedback>}
-            <div className="am-toolbar">
-              <Search label={t('Find in session', '在会话中查找')} value={readerSearch} change={setReaderSearch} />
-              <Select value={readerFilter} label={t('Message types', '消息类型')} change={setReaderFilter}
-                options={[{ id: 'all', label: t('All messages', '全部消息') }, { id: 'dialogue', label: t('Dialogue', '对话') }, { id: 'changes', label: t('Changes', '文件改动') }]} />
-            </div>
             <TranscriptView messages={session.value.messages.filter(message =>
               (readerFilter === 'all' || (readerFilter === 'changes' ? message.role === 'change' : message.role === 'user' || message.role === 'assistant')) &&
               message.text.toLocaleLowerCase().includes(readerSearch.toLocaleLowerCase()))} t={t} />
