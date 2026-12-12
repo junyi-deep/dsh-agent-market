@@ -4,7 +4,7 @@ Agent Market 是一个 DeepSeek Harness 插件，用来在同一处管理本机 
 
 ## 安装
 
-Agent Market `0.4.1` 对应 DSH `0.2.3-alpha.4`，支持 macOS 和原生 Windows。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
+Agent Market `0.4.2` 对应 DSH `0.2.3-alpha.4`，支持 macOS 和原生 Windows。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
 
 在 DSH 桌面版的「插件」页添加 `https://github.com/junyi-deep/dsh-agent-market`，安装后启用 Agent Market。如果之前安装的版本提示找不到 `lib/host/index.js`，请移除旧插件后重新添加。
 
@@ -18,7 +18,7 @@ pnpm pack
 
 Git 安装直接使用仓库中的 `lib/**/*.js`。修改源码后，请运行 `pnpm build` 并一并提交更新的 JavaScript 文件。
 
-在 DSH Tauri 的「插件」页添加生成的 `dsh-agent-market-0.4.1.tgz`，然后启用 Agent Market。侧栏会出现 **Agent Market**。使用 Web profile 也可以通过 `dsh plugin --profile web add <绝对路径>` 安装包，再通过该 profile 的插件管理界面启用。
+在 DSH Tauri 的「插件」页添加生成的 `dsh-agent-market-0.4.2.tgz`，然后启用 Agent Market。侧栏会出现 **Agent Market**。使用 Web profile 也可以通过 `dsh plugin --profile web add <绝对路径>` 安装包，再通过该 profile 的插件管理界面启用。
 
 按钮、输入框、下拉菜单、开关和弹窗使用 DSH 自己的组件。Agent Market 的布局样式由 DSH 客户端随插件加载，可与 Tauri 自带的 Tailwind 插件同时启用。
 
@@ -46,3 +46,9 @@ npm pack --dry-run
 ```
 
 [产品范围](PRODUCT.md) · [CC Switch 调研](docs/cc-switch-research.md) · [实现方案](docs/implementation-plan.md) · [界面布局](docs/ui-layout.md)
+
+## 版本与更新
+
+DSH `0.2.3-alpha.4` 的插件管理器不为 Git 来源列出可用版本。刷新后若没有更新提示，可使用新版本的本地安装包重新添加插件。Git 原地更新需要提供更高的版本号及同一仓库目录的完整提交哈希。
+
+参阅[更新日志](CHANGELOG.md)和[发布规范](docs/releasing.md)。

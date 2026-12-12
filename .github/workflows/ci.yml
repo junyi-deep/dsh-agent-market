@@ -16,6 +16,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -24,6 +26,8 @@ jobs:
       - name: Verify Git install before building
         run: node --input-type=module -e "import 'dsh-agent-market'; import { accessSync } from 'node:fs'; accessSync(new URL(import.meta.resolve('dsh-agent-market/client')));"
       - run: pnpm check
+        env:
+          RELEASE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
       - name: Verify committed runtime matches build
         shell: bash
         run: |
