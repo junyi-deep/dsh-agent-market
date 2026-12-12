@@ -30,8 +30,10 @@ export function SessionsView({ remote, project, active, version, t, indexEnabled
   const fetch = useCallback(async (signal: AbortSignal) => {
     void indexEnabled
     const scan = version + reload
-    const value = await unwrap(remote.sessions({ agent, project, query, archive, offset, byProject, directory: byProject ? directory : undefined,
-      refresh: scan !== lastScan.current }, signal))
+    const value = await unwrap(remote.sessions({
+      agent, project, query, archive, offset, refresh: scan !== lastScan.current,
+      ...(byProject && { byProject, ...(directory !== undefined && { directory }) }),
+    }, signal))
     if (!signal.aborted) lastScan.current = scan
     return { ...value, requestedGroup: group, requestedDirectory: directory }
   }, [remote, agent, project, query, archive, offset, indexEnabled, version, reload, group, byProject, directory])

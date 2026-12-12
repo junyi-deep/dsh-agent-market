@@ -29,11 +29,20 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
+// Tauri's local carrier can retain undefined properties that JSON transport omits.
+function omitUndefinedFields(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(omitUndefinedFields)
+  if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return value
+  return Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)
+    .map(([key, field]) => [key, omitUndefinedFields(field)]))
+}
+
 function method(name: keyof MarketRemote, input: z.ZodType, output: z.ZodType): InvocationDescriptor {
   const id = bundleName + '#' + namespace + '/' + name
+  const request = input.overwrite(omitUndefinedFields)
   return {
     id, service: serviceKey, namespace, method: name, invocation: { kind: 'direct' },
-    parameters: [{ name: 'request', wire: 'request', source: 'json', codec: { mode: 'strict', typeSymbol: id + ':input', create: () => input } }],
+    parameters: [{ name: 'request', wire: 'request', source: 'json', codec: { mode: 'strict', typeSymbol: id + ':input', create: () => request } }],
     result: { mode: 'strict', typeSymbol: id + ':output', create: () => output },
     cancellation: { parameter: 'signal' },
   }
