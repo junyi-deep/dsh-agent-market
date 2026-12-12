@@ -1,5 +1,7 @@
 node_modules/
-lib/
+/lib/**
+!/lib/**/
+!/lib/**/*.js
 references/
 *.tgz
 *.tsbuildinfo
