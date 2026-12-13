@@ -9,6 +9,9 @@ import { contribution, namespace, serviceKey } from '../src/shared/remote.ts'
 class MarketFixture extends TypertRemoteService {
   constructor(ctx: Context) { super(ctx, serviceKey, { namespace }) }
 
+  nativeList(request: unknown) { return request }
+  nativeDocument(request: unknown) { return request }
+  writeNative(request: unknown) { return request }
   sessions(request: unknown) { return request }
   command(request: unknown) { return request }
 }
@@ -47,6 +50,16 @@ test('the desktop gateway accepts omitted optional fields while retaining an exp
   assert.deepEqual(await invoke('sessions', { ...group, directory: undefined }), group)
   assert.deepEqual(await invoke('sessions', { ...group, directory: null }), { ...group, directory: null })
   assert.deepEqual(await invoke('sessions', { ...group, directory: '/selected' }), { ...group, directory: '/selected' })
+
+  const native = { agent: 'claude', kind: 'hooks', scope: 'user', project: null }
+  assert.deepEqual(await invoke('nativeList', native), native)
+  const target = { ...native, file: 'settings.json' }
+  assert.deepEqual(await invoke('nativeDocument', target), target)
+  const create = { ...target, revision: null, body: '{}' }
+  assert.deepEqual(await invoke('writeNative', create), create)
+  const remove = { ...target, revision: 'a'.repeat(64), body: null }
+  assert.deepEqual(await invoke('writeNative', remove), remove)
+  await assert.rejects(invoke('writeNative', { ...create, revision: undefined }), /boundary validation/)
 
   const spec = { transport: 'stdio', command: 'node' }
   assert.deepEqual(await invoke('command', { action: 'saveMcp', name: 'fixture', id: undefined, spec: { ...spec, cwd: undefined } }),

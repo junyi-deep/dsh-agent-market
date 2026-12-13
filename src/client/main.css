@@ -40,7 +40,13 @@
 .am-change-list .am-list-row[aria-current=true] { background: var(--dsw-specific-sidebar-nav-item-active, var(--am-surface)); }
 .am-page .am-project-toggle { display: none; }
 .am-project-heading { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin-block-end: 10px; }
-.am-tabs { overflow: auto; padding-block: 2px; }
+.am-tabs { overflow: auto; padding-block: 2px; container: market-tabs / inline-size; }
+.am-tabs [role=tablist] { min-inline-size: max-content; }
+.am-tabs [role=tab] { white-space: nowrap; }
+@container market-tabs (max-width: 800px) {
+  .am-tabs [role=tab] { padding-inline: 6px; }
+  .am-tabs .am-tab-prefix { display: none; }
+}
 .am-section { gap: 8px; padding-block-start: 6px; }
 .am-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .am-toolbar > .am-actions { margin-inline-start: auto; }
@@ -154,6 +160,8 @@
 .am-diagnostics ul, .am-results, .am-feedback, .am-job, #am-plugin-list-panel > p {
   max-block-size: min(22vh, 160px); overflow: auto; flex-shrink: 0;
 }
+.am-native > .am-muted { flex-shrink: 0; }
+.am-native > details { flex-shrink: 0; overflow: auto; max-block-size: 20vh; overflow-wrap: anywhere; }
 .am-job { display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: var(--am-surface); }
 .am-job span { flex: 1; overflow-wrap: anywhere; }
 .am-job[data-error=true] { color: var(--am-error); }
@@ -165,7 +173,7 @@
   min-inline-size: 0; min-block-size: 0; border: 1px solid var(--am-line); border-radius: 8px;
 }
 .am-sources, .am-session-projects { padding: 8px; gap: 6px; }
-.am-source-options, .am-catalog-main > .am-list, .am-session-scroll, .am-reader { overflow: auto; }
+.am-source-options, .am-catalog-main > .am-list, .am-native > .am-list, .am-session-scroll, .am-reader { overflow: auto; }
 .am-source-options { display: flex; flex-direction: column; gap: 3px; }
 .am-source-options .am-source { flex: none; display: flex; justify-content: space-between; min-inline-size: 0; }
 .am-source > span, .am-source-heading h3, .am-session-row :is(strong, small) {

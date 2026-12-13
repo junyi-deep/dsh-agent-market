@@ -18,6 +18,7 @@ import { Inventory, locationId, openCodeMajor } from './inventory.ts'
 import { importMcpText, mcpDisplay, renderMcp, resolveMcpCwd, resolveRefs } from './mcp.ts'
 import { promptBlock, removePrompt } from './prompt.ts'
 import { openLocalPath } from './terminal.ts'
+import { NativeResources } from './native-resources.ts'
 import { Plugins } from './plugins.ts'
 import { dshProjectFile, getRoots } from './roots.ts'
 import { Sessions } from './sessions.ts'
@@ -34,6 +35,7 @@ class AgentMarket extends TypertRemoteService {
   private readonly changes: Changes
   private readonly scoped: ProjectMcp
   private readonly nativePlugins: Plugins
+  private readonly native: NativeResources
   private readonly history: Sessions
   private version?: { at: number; value: 1 | 2 }
   private mutation = Promise.resolve()
@@ -44,6 +46,7 @@ class AgentMarket extends TypertRemoteService {
     this.scoped = new ProjectMcp(ctx, this.roots, store)
     this.changes = new Changes(ctx, this.inventory, store, this.dataDir, this.scoped)
     this.nativePlugins = new Plugins(ctx, this.roots)
+    this.native = new NativeResources(ctx, this.roots)
     this.history = new Sessions(ctx, this.roots, store, join(this.dataDir, 'session-index.sqlite'))
     ctx.effect(() => () => this.history.close())
   }
@@ -124,6 +127,26 @@ class AgentMarket extends TypertRemoteService {
   async plugin(request: c.PluginMutation, signal?: AbortSignal) {
     this.owner('plugin')
     return this.serialize(async () => ({ message: await this.nativePlugins.mutate(c.pluginMutation.parse(request), signal) }))
+  }
+
+  async nativeList(request: c.NativeQuery, signal?: AbortSignal) {
+    this.owner('nativeList')
+    return this.native.list(c.nativeQuery.parse(request), signal)
+  }
+
+  async nativeDocument(request: c.NativeTarget) {
+    this.owner('nativeDocument')
+    return this.native.read(c.nativeTarget.parse(request))
+  }
+
+  async writeNative(request: c.NativeWrite, signal?: AbortSignal) {
+    this.owner('writeNative')
+    const input = c.nativeWrite.parse(request)
+    return this.serialize(async () => {
+      signal?.throwIfAborted()
+      await this.native.write(input)
+      return {}
+    })
   }
 
   async sessions(request: c.SessionQuery, signal?: AbortSignal) {

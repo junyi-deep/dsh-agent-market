@@ -58,7 +58,7 @@ export function EffectiveMark({ t }: { t: T }) {
 }
 
 export function Tabs<Value extends string>({ id, options, label, value, change }: {
-  id: string; options: readonly [{ id: Value; label: string }, ...{ id: Value; label: string }[]]; label: string; value: Value; change: (value: Value) => void
+  id: string; options: readonly [{ id: Value; label: ReactNode }, ...{ id: Value; label: ReactNode }[]]; label: string; value: Value; change: (value: Value) => void
 }) {
   const toTab = (option: (typeof options)[number]) => ({ value: option.id, label: option.label, id: id + '-' + option.id, panelId: id + '-panel' })
   const [first, ...rest] = options

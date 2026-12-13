@@ -12,6 +12,9 @@ export interface MarketRemote {
   command(input: c.Command, signal?: AbortSignal): Promise<RemoteResult<c.Outcome>>
   plugins(input: c.PluginRequest, signal?: AbortSignal): Promise<RemoteResult<c.PluginList>>
   plugin(input: c.PluginMutation, signal?: AbortSignal): Promise<RemoteResult<c.Outcome>>
+  nativeList(input: c.NativeQuery, signal?: AbortSignal): Promise<RemoteResult<c.NativeList>>
+  nativeDocument(input: c.NativeTarget, signal?: AbortSignal): Promise<RemoteResult<c.NativeDocument>>
+  writeNative(input: c.NativeWrite, signal?: AbortSignal): Promise<RemoteResult<c.Outcome>>
   sessions(input: c.SessionQuery, signal?: AbortSignal): Promise<RemoteResult<c.SessionList>>
   session(input: z.infer<typeof c.sessionKey>, signal?: AbortSignal): Promise<RemoteResult<c.Transcript>>
 }
@@ -24,6 +27,9 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'agentMarket/command': MarketRemote['command']
     'agentMarket/plugins': MarketRemote['plugins']
     'agentMarket/plugin': MarketRemote['plugin']
+    'agentMarket/nativeList': MarketRemote['nativeList']
+    'agentMarket/nativeDocument': MarketRemote['nativeDocument']
+    'agentMarket/writeNative': MarketRemote['writeNative']
     'agentMarket/sessions': MarketRemote['sessions']
     'agentMarket/session': MarketRemote['session']
   }
@@ -56,6 +62,9 @@ export const contribution: TypertRemoteContribution = {
     method('command', c.command, c.outcome),
     method('plugins', c.pluginRequest, c.pluginList),
     method('plugin', c.pluginMutation, c.outcome),
+    method('nativeList', c.nativeQuery, c.nativeList),
+    method('nativeDocument', c.nativeTarget, c.nativeDocument),
+    method('writeNative', c.nativeWrite, c.outcome),
     method('sessions', c.sessionQuery, c.sessionList),
     method('session', c.sessionKey, c.transcript),
   ],

@@ -124,3 +124,27 @@ export type SessionQuery = z.infer<typeof sessionQuery>
 export type SessionList = z.infer<typeof sessionList>
 export type Message = z.infer<typeof message>
 export type Transcript = z.infer<typeof transcript>
+
+export const nativeKind = z.enum(['commands', 'hooks', 'agents'])
+export const nativeQuery = z.strictObject({ agent, kind: nativeKind, project, scope: writeScope })
+export const nativeTarget = nativeQuery.extend({ file: pathText })
+export const nativeWrite = nativeTarget.extend({
+  revision: z.string().length(64).nullable(), body: text.nullable(),
+})
+export const nativeDocument = z.object({ path: pathText, revision: z.string().nullable(), body: text })
+export const nativeEntry = z.object({
+  name: z.string(), source: z.string(), detail: z.string(),
+  format: z.enum(['markdown', 'toml', 'json', 'runtime', 'extension', 'preset', 'bridge', 'skill', 'reference']),
+  file: pathText.optional(),
+})
+export const nativeList = z.object({
+  entries: z.array(nativeEntry), errors: z.array(z.string()),
+  folder: pathText.optional(), suffix: z.enum(['.md', '.toml']).optional(),
+  hookFiles: z.array(z.object({ file: pathText, path: pathText })),
+})
+export type NativeQuery = z.infer<typeof nativeQuery>
+export type NativeTarget = z.infer<typeof nativeTarget>
+export type NativeWrite = z.infer<typeof nativeWrite>
+export type NativeDocument = z.infer<typeof nativeDocument>
+export type NativeEntry = z.infer<typeof nativeEntry>
+export type NativeList = z.infer<typeof nativeList>

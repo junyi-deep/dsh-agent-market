@@ -1,7 +1,7 @@
 {
   "name": "dsh-agent-market",
-  "version": "0.4.2",
-  "description": "Manage local MCP servers, skills, plugins, instructions and sessions from DeepSeek Harness",
+  "version": "0.5.0",
+  "description": "Manage local MCP servers, skills, plugins, instructions, commands, hooks, agents and sessions from DeepSeek Harness",
   "license": "MIT",
   "type": "module",
   "repository": "github:junyi-deep/dsh-agent-market",

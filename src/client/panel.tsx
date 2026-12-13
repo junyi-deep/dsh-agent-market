@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react'
 import { IconFolderCloseRegular, IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { type PluginMutation, type Command, type Outcome, type Snapshot } from '../shared/contracts.ts'
+import { type PluginMutation, type Agent, type Command, type Outcome, type Snapshot } from '../shared/contracts.ts'
 import type { MarketRemote } from '../shared/remote.ts'
 import { Resources } from './resources.tsx'
+import { NativeDefinitions } from './native.tsx'
 import { NativePlugins } from './plugins.tsx'
 import { SessionsView } from './sessions.tsx'
 import { agentLabels, Button, Confirm, Dialog, Empty, Feedback, Icon, Input, Search, Switch, Tabs, showError, unwrap, useRead, type T } from './ui.tsx'
@@ -16,14 +17,15 @@ export interface PanelProps {
   openDshPlugins?: () => void
 }
 
-type Tab = 'mcp' | 'skill' | 'plugins' | 'prompt' | 'sessions'
-const tabs = ['mcp', 'skill', 'plugins', 'prompt', 'sessions'] as const
+const tabs = ['mcp', 'skill', 'plugins', 'prompt', 'commands', 'hooks', 'agents', 'sessions'] as const
+type Tab = typeof tabs[number]
 type Scope = 'user' | 'project'
 const empty: Snapshot = { project: null, workspaces: [], assets: [], locations: [], errors: [], bodySearch: false, projectMcpTrusted: false }
 export type Action = (command: Command, refresh?: boolean) => Promise<Outcome | undefined>
 
 export function MarketPanel({ remote, language = 'en', active = true, pickDirectory, openSession, openDshPlugins }: PanelProps) {
   const t: T = (en, zh) => language.startsWith('zh') ? zh : en
+  const [nativeAgent, setNativeAgent] = useState<Agent>('dsh')
   const [tab, setTab] = useState<Tab>('mcp')
   const [project, setProject] = useState<string | null>(null)
   const [scope, setScope] = useState<Scope>('user')
@@ -83,7 +85,7 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
   }
   const sameProject = inventory.value?.requestedProject === activeProject
   const visibleView = sameProject ? { ...view, locations: view.locations.filter(item => item.scope === scope) } : empty
-  const title = { mcp: 'MCP', skill: 'Skills', plugins: t('Plugins', '插件'), prompt: t('Prompts', '提示词'), sessions: t('Sessions', '会话') }
+  const title = { mcp: 'MCP', skill: 'Skills', plugins: t('Plugins', '插件'), prompt: t('Prompts', '提示词'), commands: t('Commands', '命令'), hooks: 'Hooks', agents: language.startsWith('zh') ? <span><span className="am-tab-prefix">自定义</span>代理</span> : 'Agents', sessions: t('Sessions', '会话') }
   const pending = scope === 'project' && !activeProject
   const projectOptions = [...new Map([...manualProjects, ...view.workspaces].map(item => [item.path, item])).values()]
   const projectQuery = projectSearch.trim().toLocaleLowerCase()
@@ -157,6 +159,9 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
       <div id={pending ? undefined : "am-resources-panel"} role={pending ? undefined : "tabpanel"} aria-labelledby={pending ? undefined : "am-resources-" + tab} className="am-view"><div className="am-list-column">
       {pending ? <Empty>{t('Select a project to view its configuration.', '选择项目后查看该项目的配置。')}</Empty>
         : tab === 'plugins' ? <NativePlugins running={!!job?.running} runPlugin={runPlugin} key={String(project) + scope} remote={remote} project={activeProject} scope={scope} active={active} version={revision} t={t} openDshPlugins={openDshPlugins} />
+          : tab === 'commands' || tab === 'hooks' || tab === 'agents' ? <NativeDefinitions
+              key={JSON.stringify([scope, activeProject, tab, nativeAgent])} query={{ scope, project: activeProject, agent: nativeAgent, kind: tab }}
+              selectAgent={setNativeAgent} remote={remote} active={active} version={revision} refresh={refresh} t={t} openDshPlugins={openDshPlugins} />
           : tab === 'sessions' ? <SessionsView key={activeProject ?? 'user'} remote={remote} project={activeProject} active={active} version={revision} t={t} indexEnabled={view.bodySearch} changeIndex={enabled => act({ action: 'bodySearch', enabled })} openSession={openSession} />
             : <>
               <Resources key={scope + ':' + (activeProject ?? '') + ':' + tab} kind={tab} snapshot={visibleView}
