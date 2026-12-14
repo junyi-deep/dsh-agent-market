@@ -47,3 +47,7 @@ git push origin "refs/tags/$tag"
 CI 对 PR 比较目标分支，对 main 推送比较推送前的提交。插件内容发生变化时版本必须递增。标签构建还检查标签与包版本一致。建议将 CI 设为 main 的必需合并检查。直接推送触发的 CI 只能在推送后报告问题。
 
 DSH 0.3.0-rc.1 的插件管理器只为注册表来源列出新版。Git 更新需要更高的精确版本和同仓库同目录的固定提交，例如 `git+https://github.com/junyi-deep/dsh-agent-market.git#<40位提交哈希>`。版本标签用于定位发布，不能单独触发桌面端更新提示。
+
+### 通过 GitHub Actions 上传安装包
+
+若本地无法直传附件，先在 GitHub 为已有版本标签创建 Release 草稿。在 main 上手动运行「Upload verified Agent Market package」，填写版本标签和实测 tgz 的 SHA-256（使用 `sha256sum` 或 `shasum -a 256`）。工作流从标签重新构建，只有校验值相同才会向草稿添加安装包，不覆盖已有附件。确认附件后再发布草稿。
