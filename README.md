@@ -6,12 +6,30 @@ Agent Market 是一个 DeepSeek Harness 插件，用来在同一处管理本机 
 
 Agent Market `0.6.1` 对应 DSH `0.3.0-rc.1`，支持 macOS 和原生 Windows。请先升级 DSH 核心。仍在使用 DSH `0.2.3-alpha.4` 时请保留 Agent Market [`0.5.0`](https://github.com/junyi-deep/dsh-agent-market/tree/86c93461b2bfa0a4bbae8a9112615f4ce0ae8263)。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
 
-在 DSH 桌面版的「插件」页添加 `https://github.com/junyi-deep/dsh-agent-market`，安装后启用 Agent Market。如果之前安装的版本提示找不到 `lib/host/index.js`，请移除旧插件后重新添加。
+### 通过「发现」安装和更新
 
-使用 Web Profile 时可通过 Git 安装。启用后，侧栏会出现 **Agent Market**。
+1. 打开 **DSH 侧栏 → 插件 → 实验性插件**，启用 **自定义插件索引**。已有「发现」标签页时可跳过。
+2. 进入 **发现 → 添加索引源**。已有其他索引时，从索引菜单选择 **管理索引源…**。添加以下 JSON 地址。
+
+   ```text
+   https://raw.githubusercontent.com/junyi-deep/dsh-agent-market/main/index.json
+   ```
+
+   也可使用 Git 仓库源 `https://github.com/junyi-deep/dsh-agent-market`，索引文件路径填 `index.json`，Git 引用填 `main`。两种方式任选一种。
+3. 选中 **Agent Market** 索引，点击 **安装**，确认后启用。以后在 **发现** 页选中该索引，点击该页的 **刷新 → 更新**，核对新旧版本和仓库，再确认更新。若提示需要重启，请重启 DSH。
+
+### 从旧安装方式迁移
+
+如果「发现」显示 **有新版本**，但无法点击 **更新**，先确认新版本与当前 DSH 兼容。以前用不带提交哈希的仓库地址、分支、标签或本地文件安装时，DSH 可能无法原地更新。请先确认「发现」能看到目标版本并备份重要设置，再到「已安装」卸载旧副本，回到「发现」安装并启用一次。后续可在「发现」更新。
+
+DSH `0.3.0-rc.1` 的「已安装」页只为注册表来源查询版本。Git 来源由「发现」读取索引。Git 原地更新要求已安装版本和新版本的来源都固定到同一仓库、同一目录的完整提交哈希，且版本号递增。刷新 Agent Market 自己的资源列表不会触发 DSH 的更新检查。
+
+### 手动指定 Git 提交
+
+未启用索引时，可从 [GitHub Releases](https://github.com/junyi-deep/dsh-agent-market/releases) 复制对应版本的完整 Git 安装地址，在 DSH「添加插件」中粘贴。Web Profile 可使用以下命令，将占位符替换为发布提交的 40 位哈希。要接收后续更新，仍需添加上面的索引源。
 
 ```sh
-dsh plugin --profile web add git+https://github.com/junyi-deep/dsh-agent-market.git
+dsh plugin --profile web add "git+https://github.com/junyi-deep/dsh-agent-market.git#<40位提交哈希>"
 ```
 
 按钮、输入框、下拉菜单、开关和弹窗使用 DSH 自己的组件。Agent Market 的布局样式由 DSH 客户端随插件加载，可与 Tauri 自带的 Tailwind 插件同时启用。
@@ -51,9 +69,5 @@ pnpm check
 ```
 
 [产品范围](PRODUCT.md) · [CC Switch 调研](docs/cc-switch-research.md) · [实现方案](docs/implementation-plan.md) · [界面布局](docs/ui-layout.md)
-
-## 版本与更新
-
-DSH `0.3.0-rc.1` 的插件管理器不为 Git 来源列出可用版本。刷新后若没有更新提示，可移除旧插件后重新添加 GitHub 仓库地址。Git 原地更新需要提供更高的版本号及同一仓库目录的完整提交哈希。
 
 参阅[更新日志](CHANGELOG.md)和[发布规范](docs/releasing.md)。

@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "title": "Agent Market",
+  "plugins": [
+    {
+      "name": "dsh-agent-market",
+      "title": "Agent Market",
+      "author": "junyi-deep",
+      "homepage": "https://github.com/junyi-deep/dsh-agent-market",
+      "description": {
+        "zh": "集中管理本机智能体的 MCP、技能、插件、提示词和会话。",
+        "en": "Manage MCP servers, skills, plugins, prompts and sessions across local agents."
+      },
+      "versions": [
+        {
+          "version": "0.6.1",
+          "publishTimestamp": 1797233903,
+          "engines": {
+            "dsh": "0.3.0-rc.1"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/junyi-deep/dsh-agent-market",
+            "commit": "c9e81e5f3dbaae37f796228eb106fc63742bfd75"
+          }
+        },
+        {
+          "version": "0.6.0",
+          "publishTimestamp": 1797216180,
+          "engines": {
+            "dsh": "0.3.0-rc.1"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/junyi-deep/dsh-agent-market",
+            "commit": "b3ccaf86b2910e45202a8f7891ad1db34d99a225"
+          }
+        },
+        {
+          "version": "0.4.2",
+          "publishTimestamp": 1797065319,
+          "engines": {
+            "dsh": "0.2.3-alpha.4"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/junyi-deep/dsh-agent-market",
+            "commit": "cc1ada731676aeb4b8d060d8218d0f4808655881"
+          }
+        }
+      ]
+    }
+  ]
+}
