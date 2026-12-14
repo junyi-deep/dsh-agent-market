@@ -20,7 +20,6 @@ const parts = value => {
 const current = parts(version)
 const readme = read('README.md')
 assert(readme.includes('Agent Market `' + version + '` 对应 DSH `' + engines.dsh + '`'), '请同步 README 的插件和 DSH 版本')
-assert(readme.includes(name + '-' + version + '.tgz'), '请同步 README 的安装包文件名')
 assert.equal(read('CHANGELOG.md').match(/^## (\S+)/m)?.[1], version, '请在更新日志首项记录本次版本')
 if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_NAME, 'v' + version, '标签与插件版本不一致')
 

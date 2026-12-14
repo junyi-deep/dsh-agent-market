@@ -22,6 +22,16 @@ export function cliEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.Pr
   return { ...base, [pathKey]: [...new Set([...(base[pathKey] ?? '').split(delimiter).filter(Boolean), ...extra.filter(Boolean)])].join(delimiter) }
 }
 
+// Schannel can append system messages in the Windows code page to Git's UTF-8 stderr.
+export function decodeDiagnostic(bytes: Buffer, windows = process.platform === 'win32') {
+  const text = bytes.toString('utf8')
+  if (windows && text.includes('\uFFFD')) {
+    try { return new TextDecoder('gb18030', { fatal: true }).decode(bytes) }
+    catch { /* Keep the UTF-8 diagnostic on unsupported or mixed encodings. */ }
+  }
+  return text
+}
+
 export async function cli(name: CliName, args: readonly string[], options: CliOptions = {}): Promise<string> {
   if (args.some(arg => typeof arg !== 'string' || /[\x00\r\n]/.test(arg))) throw new Error('Invalid CLI argument')
   const signal = options.signal
@@ -35,7 +45,7 @@ export async function cli(name: CliName, args: readonly string[], options: CliOp
       stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })
     let stdout = ''
-    let stderr = ''
+    let stderr = Buffer.alloc(0)
     let complete = false
     const finish = (error?: Error) => {
       if (complete) return
@@ -51,11 +61,13 @@ export async function cli(name: CliName, args: readonly string[], options: CliOp
       stdout += String(chunk)
       if (stdout.length > limit) { child.kill(); finish(new Error(name + ' returned too much output')) }
     })
-    child.stderr?.setEncoding('utf8').on('data', chunk => { stderr = (stderr + String(chunk)).slice(-4096) })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr = Buffer.concat([stderr, chunk.subarray(-8192)]).subarray(-8192)
+    })
     child.on('error', error => finish(error))
     child.on('close', code => {
       if (code === 0) { finish(); return }
-      const safe = stderr.replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]').replace(/(bearer\s+|token[=: ]+|api[-_ ]?key[=: ]+)\S+/gi, '$1[redacted]')
+      const safe = decodeDiagnostic(stderr).replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]').replace(/(bearer\s+|token[=: ]+|api[-_ ]?key[=: ]+)\S+/gi, '$1[redacted]')
       finish(new Error(name + ' exited with status ' + code + (safe.trim() ? ': ' + safe.trim().slice(0, 320) : '')))
     })
     child.stdin?.on('error', () => {})

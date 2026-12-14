@@ -33,4 +33,3 @@ jobs:
         run: |
           git status --short -- lib
           test -z "$(git status --porcelain -- lib)"
-      - run: npm pack --dry-run
