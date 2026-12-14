@@ -4,7 +4,15 @@ import assert from 'node:assert/strict'
 
 const read = path => readFileSync(path, 'utf8')
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
-const { name, version, engines } = JSON.parse(read('package.json'))
+const manifest = JSON.parse(read('package.json'))
+const { name, version, engines } = manifest
+for (const section of ['dependencies', 'peerDependencies', 'devDependencies']) {
+  for (const [pkg, spec] of Object.entries(manifest[section])) {
+    if (pkg.startsWith('@deepseek-ai/dsh-')) {
+      assert.equal(spec, engines.dsh, section + ' 中的 ' + pkg + ' 必须与目标 DSH 核心版本一致')
+    }
+  }
+}
 const parts = value => {
   assert.match(value, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/, '请使用稳定版本 X.Y.Z')
   return value.split('.').map(BigInt)

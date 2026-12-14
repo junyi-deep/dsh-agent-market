@@ -11,7 +11,7 @@
 ## 发布流程
 
 1. 同步修改 package.json、README 的安装说明和包名，在 CHANGELOG.md 顶部添加版本及用户可见变化。仅在验证宿主兼容性后修改 engines.dsh。
-2. 使用 Node.js 24.9+ 和 pnpm 12.6.0，执行以下命令。基线取变更前的 main，使用完整提交哈希。先检查类型、测试及构建，再检查打包内容。
+2. 使用 Node.js `^24.22.3 || >=26.13.1` 和 pnpm 12.6.0，执行以下命令。基线取变更前的 main，使用完整提交哈希。先检查类型、测试及构建，再检查打包内容。
 
 ```bash
 git fetch origin main
@@ -46,4 +46,4 @@ git push origin "refs/tags/$tag"
 
 CI 对 PR 比较目标分支，对 main 推送比较推送前的提交。插件内容发生变化时版本必须递增。标签构建还检查标签与包版本一致。建议将 CI 设为 main 的必需合并检查。直接推送触发的 CI 只能在推送后报告问题。
 
-DSH 0.2.3-alpha.4 的插件管理器只为注册表来源列出新版。Git 更新需要更高的精确版本和同仓库同目录的固定提交，例如 `git+https://github.com/junyi-deep/dsh-agent-market.git#<40位提交哈希>`。版本标签用于定位发布，不能单独触发桌面端更新提示。
+DSH 0.3.0-rc.1 的插件管理器只为注册表来源列出新版。Git 更新需要更高的精确版本和同仓库同目录的固定提交，例如 `git+https://github.com/junyi-deep/dsh-agent-market.git#<40位提交哈希>`。版本标签用于定位发布，不能单独触发桌面端更新提示。
