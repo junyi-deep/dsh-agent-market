@@ -13,6 +13,18 @@
       },
       "versions": [
         {
+          "version": "0.7.0",
+          "publishTimestamp": 1797332006,
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/junyi-deep/dsh-agent-market",
+            "commit": "8e1c35a25f959461f8bba4b930c14ab43e6703af"
+          }
+        },
+        {
           "version": "0.6.1",
           "publishTimestamp": 1797233903,
           "engines": {
