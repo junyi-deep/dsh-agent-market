@@ -22,6 +22,7 @@ import { NativeResources } from './native-resources.ts'
 import { Plugins } from './plugins.ts'
 import { dshProjectFile, getRoots } from './roots.ts'
 import { Sessions } from './sessions.ts'
+import { GitSkillUpdates } from './skill-updates.ts'
 import { digestBundle, importGitSkill, saveBundle, skillManifest } from './skills.ts'
 import { declarations, type MarketStore } from './storage.ts'
 
@@ -34,6 +35,7 @@ class AgentMarket extends TypertRemoteService {
   private readonly inventory: Inventory
   private readonly changes: Changes
   private readonly scoped: ProjectMcp
+  private readonly skillUpdates: GitSkillUpdates
   private readonly nativePlugins: Plugins
   private readonly native: NativeResources
   private readonly history: Sessions
@@ -45,6 +47,7 @@ class AgentMarket extends TypertRemoteService {
     this.inventory = new Inventory(ctx, this.roots)
     this.scoped = new ProjectMcp(ctx, this.roots, store)
     this.changes = new Changes(ctx, this.inventory, store, this.dataDir, this.scoped)
+    this.skillUpdates = new GitSkillUpdates(store, this.dataDir)
     this.nativePlugins = new Plugins(ctx, this.roots)
     this.native = new NativeResources(ctx, this.roots)
     this.history = new Sessions(ctx, this.roots, store, join(this.dataDir, 'session-index.sqlite'))
@@ -115,6 +118,7 @@ class AgentMarket extends TypertRemoteService {
   async command(request: c.Command, signal?: AbortSignal): Promise<c.Outcome> {
     this.owner('command')
     const input = c.command.parse(request)
+    if (input.action === 'checkSkills') return { skills: await this.skillUpdates.check(input.ids, signal) }
     if (input.action === 'openResource' || input.action === 'inspect' || input.action === 'testMcp' || input.action === 'exportSession' || input.action === 'resumeSession') return this.execute(input, signal)
     return this.serialize(() => this.execute(input, signal))
   }
@@ -165,7 +169,7 @@ class AgentMarket extends TypertRemoteService {
     return run
   }
 
-  private async execute(input: c.Command, signal?: AbortSignal): Promise<c.Outcome> {
+  private async execute(input: Exclude<c.Command, { action: 'checkSkills' }>, signal?: AbortSignal): Promise<c.Outcome> {
     signal?.throwIfAborted()
     const assets = this.store.table('assets')
     const base = 'project' in input && input.project ? await directory(input.project) : null
@@ -206,15 +210,9 @@ class AgentMarket extends TypertRemoteService {
           this.storeSkill(folder, input.url, base, { ref: input.ref, directory: input.directory, revision }), signal)
         return { id, message: 'Skill added' }
       }
-      case 'updateSkill': {
-        const existing = assets.get(input.id)
-        if (existing?.kind !== 'skill') throw new Error('Skill is missing')
-        if (existing.gitRef !== undefined) {
-          await importGitSkill(existing.source, existing.gitRef, existing.gitDirectory ?? '', (folder, revision) =>
-            this.storeSkill(folder, existing.source, existing.project ?? null, { ref: existing.gitRef ?? '', directory: existing.gitDirectory ?? '', revision }), signal)
-        } else await this.storeSkill(await directory(existing.source), existing.source, existing.project ?? null)
-        return { message: 'Skill source updated' }
-      }
+      case 'updateSkill':
+        await this.skillUpdates.upgrade(input.id, input.token, signal)
+        return {}
       case 'savePrompt': {
         const id = input.id ?? randomUUID()
         const existing = assets.get(id)

@@ -1,13 +1,13 @@
 {
   "name": "dsh-agent-market",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Manage local MCP servers, skills, plugins, instructions, commands, hooks, agents and sessions from DeepSeek Harness",
   "license": "MIT",
   "type": "module",
   "repository": "github:junyi-deep/dsh-agent-market",
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": "0.3.0-rc.1"
+    "dsh": ">=0.3.0-rc.1 <0.4.0-0"
   },
   "packageManager": "pnpm@12.6.0",
   "exports": {
@@ -54,46 +54,49 @@
     "check": "pnpm release:check && pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.2",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "cross-spawn": "7.0.6",
     "diff": "^9.0.0",
     "jsonc-parser": "3.3.1",
     "toml-eslint-parser": "1.0.3",
     "yaml": "^2.9.0",
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "semver": "7.8.6"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1"
+    "@deepseek-ai/dsh-mcp-client": ">=0.3.0-rc.1 <0.4.0-0",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.3.0-rc.1 <0.4.0-0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-layout": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-sidebar": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-workspace": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-config-editor": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-mcp-manager": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-plugin-manager": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-session-query": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-working-directory": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-workspace": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-layout": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-sidebar": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-workspace": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-config-editor": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-mcp-manager": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-plugin-manager": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-query": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-working-directory": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-workspace": "0.3.0-rc.2",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "esbuild": "^0.28.0",
     "react": "^19.0.0",
-    "tsx": "^4.20.0"
+    "tsx": "^4.20.0",
+    "@types/semver": "7.8.0",
+    "@deepseek-ai/dsh-app-boot": "0.3.0-rc.2"
   }
 }

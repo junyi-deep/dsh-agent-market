@@ -3,7 +3,7 @@ import {
   IconDeliverDocRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular, IconFolderOpenOutlineRegular,
   IconTrashOutlineRegular, Menu,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { agents, type Agent, type Asset, type Command, type Location, type Preview, type PreviewRequest, type Snapshot } from '../shared/contracts.ts'
+import { agents, type Agent, type Asset, type Command, type Location, type Preview, type PreviewRequest, type Snapshot, type SkillCheck } from '../shared/contracts.ts'
 import type { MarketRemote } from '../shared/remote.ts'
 import { AgentIcon } from './agent-icons.tsx'
 import { ResourceForm, ReviewChanges, type FormKind } from './forms.tsx'
@@ -42,6 +42,9 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
   const [connection, setConnection] = useState<Row>()
   const [testSource, setTestSource] = useState('')
   const [testResult, setTestResult] = useState<{ message: string; error?: boolean }>()
+  const [checking, setChecking] = useState(false)
+  const [checks, setChecks] = useState<SkillCheck[]>()
+  const [upgrade, setUpgrade] = useState<SkillCheck>()
   const records = snapshot.assets.filter(item => item.kind === kind)
   const groups = new Map<string, Row>()
   for (const item of records) {
@@ -76,6 +79,25 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
     try { await fn() } catch (caught) { error(caught) } finally { setBusy(false) }
   }
 
+  const gitSkills = [...groups.values()].flatMap(({ asset }) =>
+    asset?.kind === 'skill' && asset.gitRef !== undefined ? [asset.id] : [])
+  const scan = () => work(async () => {
+    setChecks(undefined)
+    setChecking(true)
+    try {
+      const response = await command({ action: 'checkSkills', ids: gitSkills })
+      setChecks(response.skills ?? [])
+    } finally { setChecking(false) }
+  })
+  const applyUpgrade = (check: SkillCheck) => work(async () => {
+    setUpgrade(undefined)
+    if (!check.token) return
+    await command({ action: 'updateSkill', id: check.id, token: check.token })
+    setChecks(rows => rows?.map(row => row.id === check.id ? { ...row, status: 'current' } : row))
+    setFeedback({ message: t('Skill and managed copies updated.', '技能和已应用的副本已更新。') })
+    refresh()
+  })
+
   async function plan(row: Row, targets: Agent[], selected: boolean, deleting = false, recordId?: string) {
     const core = { project, scope, agents: targets }
     if (kind === 'mcp') {
@@ -103,7 +125,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
       if (save) await command(save)
       if (deleteId) await command({ action: 'deleteAsset', id: deleteId })
       setAnnouncement(t('Configuration updated.', '配置已更新。'))
-    } finally { refresh() }
+    } finally { setChecks(undefined); refresh() }
   }
 
   function toggle(row: Row, targets: Agent[], selected: boolean) {
@@ -146,6 +168,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
           preview: changes, deleteId })
       } else if (deleteId) {
         await command({ action: 'deleteAsset', id: deleteId })
+        setChecks(undefined)
         refresh()
       }
     })
@@ -200,11 +223,16 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
     <div className="am-toolbar">
       <Search label={t('Search ', '搜索 ') + label} value={query} change={setQuery} />
       <div className="am-actions">
+        {kind === 'skill' && <Button variant="outline" disabled={blocked || !gitSkills.length} onClick={() => void scan()}>
+          {checking ? t('Checking…', '检查中…') : t('Check updates', '检查更新')}
+        </Button>}
         {kind === 'mcp' && <Button variant="outline" type="button" disabled={blocked} onClick={() => setForm({ kind: 'paste' })}>{t('Import', '导入')}</Button>}
         <Button variant="primary" type="button" disabled={blocked} onClick={() => setForm({ kind })}>{kind === 'skill' ? t('Add skill', '添加技能') : kind === 'mcp' ? t('New MCP', '新建 MCP') : t('New prompt', '新建提示词')}</Button>
       </div>
     </div>
     <span className="am-visually-hidden" role="status">{announcement}</span>
+    {kind === 'skill' && !gitSkills.length && !loading && <p className="am-muted">{t('Update checks require a skill added from Git.', '通过 Git 仓库添加技能后可检查更新。')}</p>}
+    {checks && <p className="am-muted">{t('Checked Git skills', '已检查 Git 技能')} {checks.length} · {t('Available', '可升级')} {checks.filter(c => c.status === 'available').length} · {t('Failed', '失败')} {checks.filter(c => c.status === 'failed').length}</p>}
     {feedback && <Feedback error={feedback.error}>{feedback.message}</Feedback>}
     {loading && !rows.length ? <div className="am-skeleton" aria-label={t('Loading', '正在加载')} role="status"><span /><span /><span /></div>
       : <div className="am-table-scroll"><table className="am-matrix" aria-label={label}>
@@ -212,12 +240,17 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
           <span className="am-matrix-agent" title={agentLabels[agent]}><AgentIcon agent={agent} /><span>{agentLabels[agent]}</span></span>
         </th>)}<th scope="col">{t('Actions', '操作')}</th></tr></thead>
         <tbody>{rows.length ? rows.map(row => {
+          const check = checks?.find(result => result.id === row.asset?.id)
           const description = kind === 'skill' ? (row.asset?.kind === 'skill' ? row.asset.description : row.locations[0]?.description)
             : kind === 'prompt' && !row.asset ? row.locations[0]?.path : kind === 'mcp' && row.asset?.kind === 'mcp' ? row.asset.spec.transport : undefined
           const checked = agents.filter(agent => applied(shown(row.locations, agent)) && canToggle(row, agent, kind))
           const unchecked = agents.filter(agent => !applied(shown(row.locations, agent)) && canToggle(row, agent, kind))
           return <tr key={row.id}>
             <th scope="row"><span className="am-resource-name" title={row.name}>{row.name}</span>
+              {check?.status === 'available' && <Button size="sm" variant="outline" className="am-upgrade" disabled={blocked} onClick={() => setUpgrade(check)}>
+                {t('Upgrade', '升级')} · {check.revision?.slice(0, 7)}
+              </Button>}
+              {check?.status === 'failed' && <small className="am-check-error">{t('Check failed', '检查失败')} · {check.message}</small>}
               {description && <small title={description}>{description}</small>}
               {kind === 'mcp' && row.locations.some(item => item.conflict) && <small>{t('Different native definitions', '原生配置不一致')}</small>}
             </th>
@@ -277,7 +310,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
             return {}
           }
           return await command(save)
-        } finally { setBusy(false); refresh() }
+        } finally { setBusy(false); setChecks(undefined); refresh() }
       }} />}
     {remove && <Confirm t={t} title={(kind === 'skill' ? t('Uninstall skill', '卸载技能') : t('Delete', '删除')) + ' · ' + remove.name}
       label={kind === 'skill' ? t('Uninstall', '卸载') : t('Delete', '删除')} close={() => setRemove(undefined)} confirm={() => deleteRow(remove)} />}
@@ -285,6 +318,16 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
       apply={() => void work(async () => {
         try { await commit(review.preview, review.deleteId, review.save) } finally { setReview(undefined) }
       })} />}
+    {upgrade && <Dialog t={t} title={t('Upgrade skill', '升级技能') + ' · ' + records.find(a => a.id === upgrade.id)?.name} close={() => setUpgrade(undefined)}>
+      <div className="am-form">
+        <p>{t('Target Git commit', '目标 Git 提交')} <code>{upgrade.revision?.slice(0, 12)}</code></p>
+        <p>{upgrade.paths.length ? t('These managed copies will also be updated. Local changes stop the upgrade.', '将同步更新下列已应用的副本。如有本地修改，将停止升级。')
+          : t('Only the saved skill will be updated.', '仅更新此技能，未应用到其他位置。')}</p>
+        {!!upgrade.paths.length && <pre className="am-code">{upgrade.paths.join('\n')}</pre>}
+        <div className="am-actions am-end"><Button onClick={() => setUpgrade(undefined)}>{t('Cancel', '取消')}</Button>
+          <Button variant="primary" disabled={blocked} onClick={() => void applyUpgrade(upgrade)}>{t('Upgrade now', '确认升级')}</Button></div>
+      </div>
+    </Dialog>}
     {connection && <Dialog t={t} title={t('Check connectivity', '检查连通性') + ' · ' + connection.name} close={() => { if (!busy) setConnection(undefined) }}>
       <div className="am-form">
         {(nativeTests.length > 1 || (nativeTests.length && connection.asset)) ? <Select label={t('Configuration to test', '检查的配置')} value={testSource} change={id => { setTestSource(id); setTestResult(undefined) }}
@@ -302,7 +345,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
 function RowButton({ label, name, children, disabled, onClick }: {
   label: string; name: string; children: ReactNode; disabled?: boolean; onClick: () => void
 }) {
-  return <Button size="sm" type="button" className="am-icon-button" title={label} aria-label={label + ' · ' + name} disabled={disabled} onClick={onClick}>{children}</Button>
+  return <Button size="sm" type="button" className="am-icon-button" aria-label={label + ' · ' + name} disabled={disabled} onClick={onClick}>{children}</Button>
 }
 
 function McpMenu({ t, name, disabled, items }: {
@@ -311,8 +354,8 @@ function McpMenu({ t, name, disabled, items }: {
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   const label = t('More actions', '更多操作')
-  return <Menu open={open && !disabled} items={items} anchorRef={anchor} autoFocus portal
+  return <Menu open={open && !disabled} items={items.map(item => ({ ...item, label: <span data-am-menu="">{item.label}</span> }))} anchorRef={anchor} autoFocus portal
     onClose={() => setOpen(false)} onSelect={id => { setOpen(false); items.find(item => item.id === id)?.run() }}
-    anchor={<Button ref={anchor} size="sm" className="am-icon-button" type="button" aria-label={label + ' · ' + name} title={label}
+    anchor={<Button ref={anchor} size="sm" className="am-icon-button" type="button" aria-label={label + ' · ' + name}
       aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(current => !current)}><IconEllipsisOutlineRegular size={16} /></Button>} />
 }

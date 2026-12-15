@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { IconFolderCloseRegular, IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { type PluginMutation, type Agent, type Command, type Outcome, type Snapshot } from '../shared/contracts.ts'
 import type { MarketRemote } from '../shared/remote.ts'
+import { useMarketTips } from './tips.ts'
 import { Resources } from './resources.tsx'
 import { NativeDefinitions } from './native.tsx'
 import { NativePlugins } from './plugins.tsx'
@@ -25,6 +26,7 @@ export type Action = (command: Command, refresh?: boolean) => Promise<Outcome | 
 
 export function MarketPanel({ remote, language = 'en', active = true, pickDirectory, openSession, openDshPlugins }: PanelProps) {
   const t: T = (en, zh) => language.startsWith('zh') ? zh : en
+  useMarketTips(language.startsWith('zh'))
   const [nativeAgent, setNativeAgent] = useState<Agent>('dsh')
   const [tab, setTab] = useState<Tab>('mcp')
   const [project, setProject] = useState<string | null>(null)
@@ -113,7 +115,7 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
           <div className="am-heading">
             <h1>Agent Market</h1>
           </div>
-          <Button variant="outline" type="button" onClick={refresh} disabled={inventory.loading}><Icon kind="refresh" />{t('Refresh', '刷新')}</Button>
+          <Button data-am-tip={t('Refresh local configuration', '重新读取本地配置')} variant="outline" type="button" onClick={refresh} disabled={inventory.loading}><Icon kind="refresh" />{t('Refresh', '刷新')}</Button>
         </div>
         <Tabs id="am-scope" label={t('Configuration scope', '配置范围')} value={scope} change={next => changeContext(project, next)}
           options={[{ id: 'user', label: t('User', '用户级') }, { id: 'project', label: t('Project', '项目级') }]} />
@@ -131,7 +133,7 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
               const shortPath = parts.length > 2 ? ['…', ...parts.slice(-2)].join(item.path.includes('\\') ? '\\' : '/') : item.path
               return <li key={item.path}><Button className="am-project-row" aria-current={project === item.path ? 'true' : undefined}
                 icon={project === item.path ? <IconFolderOpenOutlineRegular size={16} /> : <IconFolderCloseRegular size={16} />}
-                onClick={() => changeContext(item.path, 'project')} aria-label={item.title + ' · ' + item.path} title={item.path}>
+                onClick={() => changeContext(item.path, 'project')} aria-label={item.title + ' · ' + item.path} data-am-tip={t('Select project · ', '选择项目 · ') + item.path}>
                 <span>{item.title}<small>{shortPath}</small></span></Button></li>
             })}
           </ul>

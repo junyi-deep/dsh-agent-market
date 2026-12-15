@@ -60,13 +60,19 @@ export const preview = z.object({ id: z.string(), changes: z.array(change) })
 export type Preview = z.infer<typeof preview>
 export const result = z.object({ path: z.string(), status: z.enum(['updated', 'unchanged', 'failed']), message: z.string().optional() })
 export type Result = z.infer<typeof result>
+const skillCheck = z.object({
+  id: z.string(), status: z.enum(['available', 'current', 'failed']), message: z.string().optional(),
+  revision: z.string().optional(), token: z.string().optional(), paths: z.array(pathText),
+})
+export type SkillCheck = z.infer<typeof skillCheck>
 export const command = z.discriminatedUnion('action', [
   z.strictObject({ ...recordScope, action: z.literal('saveMcp'), id: z.string().optional(), name, spec: mcp }),
   z.strictObject({ ...recordScope, action: z.literal('importText'), body: text, overwrite: z.boolean() }),
   z.strictObject({ action: z.literal('importNative'), id: z.string(), project }),
   z.strictObject({ ...recordScope, action: z.literal('importSkill'), path: pathText }),
   z.strictObject({ ...recordScope, action: z.literal('gitSkill'), url: z.string().max(2048), ref: z.string().max(255), directory: z.string().max(512) }),
-  z.strictObject({ action: z.literal('updateSkill'), id: z.string() }),
+  z.strictObject({ action: z.literal('checkSkills'), ids: z.array(z.string()).max(1000) }),
+  z.strictObject({ action: z.literal('updateSkill'), id: z.string(), token: z.string().length(64) }),
   z.strictObject({ ...recordScope, action: z.literal('savePrompt'), id: z.string().optional(), title: z.string().trim().min(1).max(160), body: text }),
   z.strictObject({ action: z.literal('deleteAsset'), id: z.string() }),
   z.strictObject({ action: z.literal('openResource'), project, assetId: z.string().optional(), locationId: z.string().optional(), folder: z.boolean() }),
@@ -80,16 +86,19 @@ export const command = z.discriminatedUnion('action', [
 ])
 export type Command = z.infer<typeof command>
 export const outcome = z.object({
+  skills: z.array(skillCheck).optional(),
   message: z.string().optional(), body: z.string().optional(), id: z.string().optional(), next: z.number().nullable().optional(), results: z.array(result).optional(),
 })
 export type Outcome = z.infer<typeof outcome>
 export const plugin = z.object({
+  latest: z.string().optional(),
   id: z.string(), title: z.string(), source: z.string().optional(), version: z.string().optional(),
   enabled: z.boolean(), installed: z.boolean(), scope: writeScope, path: z.string().optional(),
   actions: z.array(z.enum(['install', 'remove', 'enable', 'disable', 'update'])),
 })
-export const pluginRequest = z.strictObject({ agent, project, scope, discovery: z.boolean() })
+export const pluginRequest = z.strictObject({ agent, project, scope, discovery: z.boolean(), check: z.boolean().optional() })
 export const pluginList = z.object({
+  updates: z.object({ markets: z.array(z.string()), unverified: z.number(), checked: z.number(), unknown: z.number() }).optional(),
   entries: z.array(plugin), installed: z.boolean(), installable: z.boolean(), sources: z.array(z.string()), message: z.string().optional(),
 })
 export const pluginMutation = z.strictObject({

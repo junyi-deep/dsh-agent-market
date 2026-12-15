@@ -71,7 +71,7 @@ export function Icon({ kind }: { kind: 'market' | 'refresh' | 'chevron' }) {
     refresh: 'M19 11a7 7 0 0 0-12-5L4 9m0-5v5h5m-4 4a7 7 0 0 0 12 5l3-3m0 5v-5h-5',
     chevron: 'm9 18 6-6-6-6',
   }
-  return <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[kind]} /></svg>
+  return <svg className={kind === 'market' ? 'am-sidebar-icon' : undefined} viewBox="0 0 24 24"  width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[kind]} /></svg>
 }
 
 export function Search({ label, value, change }: { label: string; value: string; change: (value: string) => void }) {
@@ -93,7 +93,7 @@ export function Select<Value extends string>({ label, value, options, change, di
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   const selected = options.find(item => item.id === value)
-  return <Menu open={open && !disabled} anchorRef={anchor} items={options} selectedId={value} minWidthFromAnchor autoFocus portal
+  return <Menu open={open && !disabled} anchorRef={anchor} items={options.map(option => ({ ...option, label: <span data-am-menu="">{option.label}</span> }))} selectedId={value} minWidthFromAnchor autoFocus portal
     onClose={() => setOpen(false)} onSelect={id => {
       const option = options.find(item => item.id === id)
       if (option && !option.disabled) change(option.id)

@@ -4,7 +4,7 @@ Agent Market 是一个 DeepSeek Harness 插件，用来在同一处管理本机 
 
 ## 安装
 
-Agent Market `0.6.1` 对应 DSH `0.3.0-rc.1`，支持 macOS 和原生 Windows。请先升级 DSH 核心。仍在使用 DSH `0.2.3-alpha.4` 时请保留 Agent Market [`0.5.0`](https://github.com/junyi-deep/dsh-agent-market/tree/86c93461b2bfa0a4bbae8a9112615f4ce0ae8263)。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
+Agent Market `0.7.0` 对应 DSH `>=0.3.0-rc.1 <0.4.0-0`，支持 macOS 和原生 Windows。此范围包含 0.3.0-rc.2 和同一 0.3 系列后续版本，0.4 的预发布版不在范围内。仍在使用 DSH `0.2.3-alpha.4` 时请保留 Agent Market [`0.5.0`](https://github.com/junyi-deep/dsh-agent-market/tree/86c93461b2bfa0a4bbae8a9112615f4ce0ae8263)。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
 
 ### 通过「发现」安装和更新
 
@@ -58,6 +58,12 @@ dsh plugin --profile web add "git+https://github.com/junyi-deep/dsh-agent-market
 ## 项目级 MCP
 
 Claude Code、Codex、OpenCode 和 Pi 使用各自的原生项目配置与原生信任规则。对于 DSH，Agent Market 读取项目内 `.dsh/agent-market/mcp.json`，经本机用户启用后把 MCP 连接挂载到该项目的 Agent scope。修改项目声明后需要重新启用。DSH 个人 MCP 使用原生 profile 的 MCP 管理器。
+
+## 检查更新
+
+- **插件。** 选择 Agent，点击「检查更新」。已确认有新版时显示「可更新」和目标版本。Claude Code 和 Codex 的「插件市场」还会标出 GitHub 上游提交有变化的市场。市场有变更时，某个已安装插件的版本可能保持不变。点击「更新市场」刷新整个目录，或在某个插件上点击「更新」并确认，交给原生 CLI 处理。
+- **版本来源。** DSH 查询宿主注册表的兼容版本，Git 安装的 DSH 插件仍使用「发现」。Claude Code 和 Codex 读取市场清单、插件清单及可用的安装记录，GitHub 检查使用公共 API。OpenCode 和 Pi 只比对有明确版本的 npm 包。私有来源、缺少版本、网络失败或限流可能导致无法判断。检查不会安装更新。
+- **Skills。** 在对应范围点击「检查更新」，通过 Git 添加的技能沿用原仓库、分支或标签和子目录。选择「升级」查看目标提交和所有已托管副本的路径。确认后再拉取核对，一并更新这些目录。本地修改、缺失的副本或上游再次变化都会阻止覆盖。固定到提交的技能不会自动跟随默认分支。仅从本机目录添加的技能没有可查询的 Git 来源。
 
 ## 开发
 

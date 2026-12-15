@@ -6,10 +6,12 @@ const read = path => readFileSync(path, 'utf8')
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 const manifest = JSON.parse(read('package.json'))
 const { name, version, engines } = manifest
+const sdk = manifest.devDependencies['@deepseek-ai/dsh-app-boot']
+assert.match(sdk, /^\d+\.\d+\.\d+(-[\w.-]+)?$/)
 for (const section of ['dependencies', 'peerDependencies', 'devDependencies']) {
   for (const [pkg, spec] of Object.entries(manifest[section])) {
     if (pkg.startsWith('@deepseek-ai/dsh-')) {
-      assert.equal(spec, engines.dsh, section + ' 中的 ' + pkg + ' 必须与目标 DSH 核心版本一致')
+      assert.equal(spec, section === 'peerDependencies' ? engines.dsh : sdk, section + ' 中的 ' + pkg + ' 版本与兼容范围或 SDK 不一致')
     }
   }
 }

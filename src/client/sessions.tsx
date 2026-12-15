@@ -99,7 +99,7 @@ export function SessionsView({ remote, project, active, version, t, indexEnabled
       {byProject && <aside className="am-projects am-session-projects" aria-label={t('Session projects', '会话项目')}>
         <Search label={t('Search session projects', '搜索会话项目')} value={projectSearch} change={setProjectSearch} />
         <ul className="am-project-list">{projects.map(item => <li key={item.path ?? ''}>
-          <Button className="am-project-row" icon={<IconFolderOpenOutlineRegular size={16} />} title={item.path ?? projectLabel(null)}
+          <Button className="am-project-row" icon={<IconFolderOpenOutlineRegular size={16} />} data-am-tip={t('View project sessions · ', '查看项目会话 · ') + (item.path ?? projectLabel(null))}
             aria-current={(current?.selectedProject !== undefined ? current.selectedProject : directory) === item.path ? 'true' : undefined}
             aria-label={projectLabel(item.path) + (item.path ? ' · ' + item.path : '')}
             onClick={() => { setDirectory(item.path); setOffset(0); select(undefined) }}>

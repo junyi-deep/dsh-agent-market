@@ -5,12 +5,13 @@ import type { Plugin, PluginList, PluginMutation, PluginRequest } from '../share
 import { cli, cliVersion } from './cli.ts'
 import { jsonDocument, jsonEdit, tomlDocument, tomlEntry } from './config-files.ts'
 import { atomicText, directory, entries, readText, record, string, verifyWritePath } from './files.ts'
+import { checkPluginUpdates } from './plugin-updates.ts'
 import { openCodeVersion } from './mcp.ts'
 import { openCodeFile, type Roots } from './roots.ts'
 
 const lifecycle = ['remove', 'enable', 'disable', 'update'] as const
 const rows = (value: unknown): unknown[] => Array.isArray(value) ? value : []
-const safeName = /^[a-zd][a-zd._/-]*(?:@[a-zd][a-zd._+/-]*)?$/i
+const safeName = /^[a-z0-9][a-z0-9._/-]*(?:@[a-z0-9][a-z0-9._+/-]*)?$/i
 function jsonOutput(input: string): unknown {
   try { return JSON.parse(input.trim()) as unknown }
   catch { throw new Error('The native CLI did not return supported JSON') }
@@ -24,6 +25,13 @@ export class Plugins {
   constructor(private readonly ctx: Context, private readonly roots: Roots) {}
 
   async list(input: PluginRequest, signal?: AbortSignal): Promise<PluginList> {
+    const catalogs: Record<string, unknown>[] = []
+    const list = await this.inventory(input, catalogs, signal)
+    if (!input.check) return list
+    return checkPluginUpdates(this.ctx, this.roots, input, list, catalogs, signal)
+  }
+
+  private async inventory(input: PluginRequest, catalogs: Record<string, unknown>[], signal?: AbortSignal): Promise<PluginList> {
     const project = input.project && input.scope !== 'user' ? await directory(input.project) : null
     if (input.scope === 'project' && !project) throw new Error('Select a project directory')
     if (input.agent === 'dsh') {
@@ -49,17 +57,17 @@ export class Plugins {
     }
     const version = await cliVersion(input.agent, signal)
     switch (input.agent) {
-      case 'claude': return this.claude(input, project, version, signal)
-      case 'codex': return this.codex(input, project, version, signal)
+      case 'claude': return this.claude(input, project, version, catalogs, signal)
+      case 'codex': return this.codex(input, project, version, catalogs, signal)
       case 'opencode': return this.opencode(input, project, version)
       case 'pi': return this.pi(input, project, version, signal)
     }
   }
 
-  private async claude(input: PluginRequest, project: string | null, version: string | null, signal?: AbortSignal): Promise<PluginList> {
+  private async claude(input: PluginRequest, project: string | null, version: string | null, catalogs: Record<string, unknown>[], signal?: AbortSignal): Promise<PluginList> {
     if (!version) return { entries: [], installed: false, installable: false, sources: [], message: 'Claude Code CLI is unavailable' }
     const discover = input.discovery ? ['--available'] : []
-    const raw = jsonOutput(await cli('claude', ['plugin', 'list', '--json', ...discover], { cwd: project ?? undefined, signal }))
+    const raw = jsonOutput(await cli('claude', ['plugin', 'list', '--json', ...discover], { cwd: project ?? undefined, signal, timeout: input.discovery ? 90000 : 20000, limit: 32 * 1024 * 1024 }))
     const found = Array.isArray(raw) ? raw : rows(record(raw).installed)
     const entries: Plugin[] = found.flatMap(item => {
       const data = record(item)
@@ -68,6 +76,7 @@ export class Plugins {
       const nativeScope = string(data.scope) ?? 'user'
       if (input.scope === 'user' && nativeScope !== 'user') return []
       if (input.scope === 'project' && nativeScope === 'user') return []
+      if (project && string(data.projectPath) && data.projectPath !== project) return []
       const path = string(data.projectPath ?? data.installPath)
       const manageable = nativeScope === 'user' || nativeScope === 'project'
       return [{
@@ -84,11 +93,11 @@ export class Plugins {
         if (id && !entries.some(entry => entry.id === id)) entries.push({ id, title: string(data.name) ?? id, source: string(data.marketplaceName ?? data.marketplace), enabled: false, installed: false, scope: input.scope === 'project' ? 'project' : 'user', actions: ['install'] })
       }
     }
-    const sources = await this.marketplaces('claude', signal)
+    const sources = await this.marketplaces('claude', catalogs, signal)
     return { entries, installed: true, installable: true, sources }
   }
 
-  private async codex(input: PluginRequest, project: string | null, version: string | null, signal?: AbortSignal): Promise<PluginList> {
+  private async codex(input: PluginRequest, project: string | null, version: string | null, catalogs: Record<string, unknown>[], signal?: AbortSignal): Promise<PluginList> {
     const userFile = join(this.roots.codex, 'config.toml')
     const localFile = project ? join(project, '.codex', 'config.toml') : null
     const user = record(tomlDocument(await readText(userFile) ?? '').plugins)
@@ -96,7 +105,7 @@ export class Plugins {
     let found: Record<string, unknown> = {}
     let message: string | undefined
     if (version) {
-      try { found = record(jsonOutput(await cli('codex', ['plugin', 'list', '--json', ...(input.discovery ? ['--available'] : [])], { cwd: project ?? undefined, signal }))) }
+      try { found = record(jsonOutput(await cli('codex', ['plugin', 'list', '--json', ...(input.discovery ? ['--available'] : [])], { cwd: project ?? undefined, timeout: 8000, signal }))) }
       catch { message = 'This Codex CLI did not return its plugin catalog. Configuration declarations are shown.' }
     }
     const entries: Plugin[] = []
@@ -118,14 +127,16 @@ export class Plugins {
         source: string(current?.marketplaceName), actions: [...manageable],
       })
     }
-    const sources = version ? await this.marketplaces('codex', signal) : []
+    const sources = version ? await this.marketplaces('codex', catalogs, signal) : []
     return { entries, installed: version !== null, installable: input.scope !== 'project' && version !== null, sources, message }
   }
 
-  private async marketplaces(agent: 'claude' | 'codex', signal?: AbortSignal) {
+  private async marketplaces(agent: 'claude' | 'codex', catalogs: Record<string, unknown>[], signal?: AbortSignal) {
     try {
       const value = jsonOutput(await cli(agent, ['plugin', 'marketplace', 'list', '--json'], { signal }))
-      return rows(Array.isArray(value) ? value : record(value).marketplaces).map(textId).filter((id): id is string => !!id)
+      const sources = rows(Array.isArray(value) ? value : record(value).marketplaces)
+      catalogs.push(...sources.map(record))
+      return sources.map(textId).filter((id): id is string => !!id)
     } catch { return [] }
   }
 
@@ -219,6 +230,9 @@ export class Plugins {
   private async changeClaude(input: PluginMutation, project: string | null, signal?: AbortSignal) {
     if (input.action.endsWith('Source')) return this.sourceMutation('claude', input, project, signal)
     if (!safeName.test(input.id)) throw new Error('Use the native Claude plugin identifier')
+    if (input.action === 'update' && input.id.includes('@')) {
+      await cli('claude', ['plugin', 'marketplace', 'update', input.id.split('@').at(-1)!], { signal, timeout: 120_000 })
+    }
     const actions = { install: 'install', remove: 'uninstall', enable: 'enable', disable: 'disable', update: 'update' } as const
     await cli('claude', ['plugin', actions[input.action as keyof typeof actions], input.id, '--scope', input.scope], { cwd: project ?? undefined, signal, timeout: 120_000 })
     return 'Claude Code plugin updated'

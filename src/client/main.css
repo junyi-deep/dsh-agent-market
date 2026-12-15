@@ -221,3 +221,18 @@
   .am-session-projects .am-project-row small { display: none; }
   .am-toolbar > .am-actions { margin-inline-start: 0; }
 }
+
+.am-update-tag, .am-page .am-list-row .am-update-tag, .am-page .am-source .am-update-tag {
+  display: inline-flex; align-items: center; gap: 4px; border-radius: 6px; margin-inline-start: 6px;
+  padding: 1px 6px; font-size: 12px; line-height: 18px;
+  color: var(--am-good); background: color-mix(in srgb, var(--am-good) 10%, transparent);
+}
+.am-page .am-matrix .am-upgrade { margin-block-start: 4px; color: var(--am-good); }
+.am-page .am-matrix .am-check-error { color: var(--am-error); white-space: normal; overflow-wrap: anywhere; }
+.am-tip {
+  position: fixed; inset: auto; z-index: 2147483647; margin: 0; box-sizing: border-box;
+  max-inline-size: min(340px, calc(100vw - 12px)); pointer-events: none; border: none;
+  padding: 6px 9px; border-radius: 7px; font-size: 12px; line-height: 18px; overflow-wrap: anywhere;
+  background: var(--dsw-alias-label-primary, CanvasText); color: var(--dsw-alias-bg-base, Canvas);
+  box-shadow: 0 2px 8px #0002;
+}
