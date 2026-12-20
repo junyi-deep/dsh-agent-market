@@ -4,7 +4,7 @@ Agent Market 是一个 DeepSeek Harness 插件，用来在同一处管理本机 
 
 ## 安装
 
-Agent Market `0.7.0` 对应 DSH `>=0.3.0-rc.1 <0.4.0-0`，支持 macOS 和原生 Windows。此范围包含 0.3.0-rc.2 和同一 0.3 系列后续版本，0.4 的预发布版不在范围内。仍在使用 DSH `0.2.3-alpha.4` 时请保留 Agent Market [`0.5.0`](https://github.com/junyi-deep/dsh-agent-market/tree/86c93461b2bfa0a4bbae8a9112615f4ce0ae8263)。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
+Agent Market `0.8.0` 对应 DSH `>=0.3.0-rc.1 <0.4.0-0`，支持 macOS 和原生 Windows。此范围包含 0.3.0-rc.2 和同一 0.3 系列后续版本，0.4 的预发布版不在范围内。仍在使用 DSH `0.2.3-alpha.4` 时请保留 Agent Market [`0.5.0`](https://github.com/junyi-deep/dsh-agent-market/tree/86c93461b2bfa0a4bbae8a9112615f4ce0ae8263)。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
 
 ### 通过「发现」安装和更新
 
@@ -46,6 +46,13 @@ dsh plugin --profile web add "git+https://github.com/junyi-deep/dsh-agent-market
 - **命令、Hooks、自定义代理。** 选择 Agent 后可搜索原生定义、查看文件路径和预览更改。仅发现的来源显示为只读。检查 Hooks 不执行脚本。详见[各 Agent 能力、文件位置及限制](https://github.com/junyi-deep/dsh-agent-market/blob/main/docs/native-resources.md)。
 - **会话。** 按 Agent、时间和可用的归档状态筛选。按项目分组时，左侧选择项目，右侧显示该项目的会话。支持阅读、导出 Markdown 和原生续接。正文索引默认关闭，开启后仅保存在本机。
 
+
+## Skills 的安装和恢复
+
+- 勾选框表示该 Agent 自己目录里的安装状态。「共享」表示仍有其他目录可提供同名技能，取消勾选后该 Agent 仍可能读到共享版本。用户级 Codex 只写 `~/.codex/skills`，共享的 `~/.agents/skills` 要在「来源」中单独操作。项目级 Codex 使用项目的 `.agents/skills`，修改前确认受影响的 Agent。Claude Code 目录也可被 OpenCode 读取。
+- 通过「未托管 · 导入」查看路径、链接目标和内容摘要。选择一个版本作为托管源，原安装不变。每个范围按名称保存一份托管源，存放在 `$DSH_HOME/agent-market/skills/<ID>/<内容摘要>`。新增安装优先使用目录软链接，Windows 使用目录联接，系统不允许链接时回退为复制。项目链接指向本机，请勿提交到共享仓库。
+- 停用外部链接、外部目录或有本地修改的副本时，先预览实际路径和备份位置。确认后原件移到 `$DSH_HOME/agent-market/backups`，链接目标保持原样。跨卷移动失败时保留原件。重新勾选可恢复，若原位置被占用会停止。也可在「来源」选择「同步托管版」，原备份继续保留，需手动恢复。
+- 卸载只处理托管安装。先恢复已备份的原件或同步托管版，再卸载。托管源的历史版本会保留在本机，避免破坏其他工具引用的文件。直接编辑托管软链接里的文件会影响同一版本的其他链接，Git 升级会检查内容并阻止覆盖。
 
 ## Windows 导入 Git 技能
 

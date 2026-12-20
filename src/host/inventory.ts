@@ -1,3 +1,4 @@
+import { readlink } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { basename, dirname, join, resolve } from 'node:path'
 import { agents, type Location, type Selection } from '../shared/contracts.ts'
@@ -5,7 +6,7 @@ import { directory, entries, errorText, hash, inside, readText, record } from '.
 import { dshServerNames, readDshLegacy, readDshUser } from './dsh.ts'
 import { jsonDocument } from './config-files.ts'
 import { nativeEntries, readMcpDocument, sameMcp, type McpDocument, type NativeMcp } from './mcp.ts'
-import { instructions, skillSources, type Roots } from './roots.ts'
+import { instructions, skillDirectory, skillSources, type Roots } from './roots.ts'
 import { skillManifest } from './skills.ts'
 import { cliVersion } from './cli.ts'
 
@@ -110,6 +111,8 @@ export class Inventory {
                   if (earlier) earlier.view.status = 'overridden'
                 }
                 values.push({ skillDirectory: path === source ? undefined : source, view: {
+                  direct: root === skillDirectory(this.roots, ag, base),
+                  link: item.isSymbolicLink() ? await readlink(source) : undefined,
                   id: locationId(ag, 'skill', path, manifest.name), agent: ag, scope, path, kind: 'skill', name: manifest.name,
                   status: base || selection.scope !== 'effective' ? 'configured' : 'inherited', description: manifest.description, writable: item.isDirectory() || item.isSymbolicLink(),
                 } })

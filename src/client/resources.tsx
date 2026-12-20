@@ -1,3 +1,4 @@
+import { SkillSources, sources, type Choice } from './skill-sources.tsx'
 import { useRef, useState, type ReactNode } from 'react'
 import {
   IconDeliverDocRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular, IconFolderOpenOutlineRegular,
@@ -14,13 +15,15 @@ type Scope = Location['scope']
 type Row = { id: string; name: string; asset?: Asset; locations: Location[] }
 
 function shown(locations: Location[], agent: Agent) {
-  const items = locations.filter(item => item.agent === agent)
+  const items = locations.filter(item => item.agent === agent && (item.kind !== 'skill' || item.direct))
+  const live = items.find(item => item.kind === 'skill' && !item.backup)
+  if (live) return live
   return items.findLast(item => item.status !== 'overridden') ?? items.at(-1)
 }
 
 const applied = (item?: Location) => !!item && (item.active ?? !['disabled', 'unsupported'].includes(item.status))
 const effective = (item: Location) => item.status === 'configured' || item.status === 'inherited'
-const sourceLocation = (row: Row) => row.locations.find(item => item.status !== 'unsupported' && item.path !== 'DSH profile')
+const sourceLocation = (row: Row) => row.locations.find(item => !item.backup && item.status !== 'unsupported' && item.path !== 'DSH profile')
 
 function canToggle(row: Row, agent: Agent, kind: Kind) {
   const item = shown(row.locations, agent)
@@ -44,6 +47,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
   const [testResult, setTestResult] = useState<{ message: string; error?: boolean }>()
   const [checking, setChecking] = useState(false)
   const [checks, setChecks] = useState<SkillCheck[]>()
+  const [choice, setChoice] = useState<Choice>()
   const [upgrade, setUpgrade] = useState<SkillCheck>()
   const records = snapshot.assets.filter(item => item.kind === kind)
   const groups = new Map<string, Row>()
@@ -98,7 +102,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
     refresh()
   })
 
-  async function plan(row: Row, targets: Agent[], selected: boolean, deleting = false, recordId?: string) {
+  async function plan(row: Row, targets: Agent[], selected: boolean, deleting = false, recordId?: string, exact?: Location, resync = false) {
     const core = { project, scope, agents: targets }
     if (kind === 'mcp') {
       if (deleting || !selected) return preview({ ...core, kind, name: row.name, action: 'remove', assetId: deleting ? undefined : recordId ?? row.asset?.id,
@@ -107,11 +111,10 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
       return preview({ ...core, kind, name: row.name, assetId: row.asset?.id, locationId: current?.id ?? sourceLocation(row)?.id,
         action: current?.status === 'disabled' ? 'enable' : 'publish' })
     }
-    const source = sourceLocation(row)
-    const id = recordId ?? row.asset?.id ?? (kind === 'skill' && source ? (await command({ action: 'importNative', id: source.id, project })).id : undefined)
+    const id = recordId ?? row.asset?.id
     if (!id) throw new Error(t('The configuration source could not be read.', '无法读取配置来源。'))
-    const locations = row.locations.filter(item => targets.includes(item.agent))
-    return kind === 'skill' ? preview({ ...core, kind, assetId: id, action: selected ? 'publish' : 'remove', locationIds: locations.map(item => item.id) })
+    const locations = exact ? [exact] : row.locations.filter(item => targets.includes(item.agent) && item.direct && (!deleting || item.managed))
+    return kind === 'skill' ? preview({ ...core, kind, assetId: id, shared: !!exact && !exact.direct, resync, action: selected ? 'publish' : 'remove', locationIds: locations.map(item => item.id) })
       : preview({ ...core, kind, assetId: id, action: selected ? 'apply' : 'remove' })
   }
 
@@ -128,7 +131,11 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
     } finally { setChecks(undefined); refresh() }
   }
 
-  function toggle(row: Row, targets: Agent[], selected: boolean) {
+  function toggle(row: Row, targets: Agent[], selected: boolean, exact?: Location, resync = false) {
+    if (kind === 'skill' && !row.asset) {
+      setChoice({ row, agent: targets[0], enable: selected })
+      return
+    }
     void work(async () => {
       let recordId: string | undefined
       // Preserve a definition before removing its native declaration.
@@ -139,11 +146,13 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
           if (!recordId) throw new Error(t('Refresh the MCP list and try again.', '请刷新 MCP 列表后重试。'))
         }
       }
-      const changes = await plan(row, targets, selected, false, recordId)
+      const changes = await plan(row, targets, selected, false, recordId, exact, resync)
       const invalid = changes.changes.find(item => item.error)
       if (invalid) throw new Error(invalid.error)
       const shared = changes.changes.some(line => line.agents.some(agent => !targets.includes(agent)))
-      if (shared || kind === 'prompt') {
+      if (kind === 'skill' && changes.changes.some(line => ['backup', 'restore', 'resync'].includes(line.label))) {
+        setReview({ title: (resync ? t('Sync managed version', '同步托管版') : selected ? t('Restore original skill', '恢复原技能') : t('Back up and disable', '备份并停用')) + ' · ' + row.name, preview: changes })
+      } else if (shared || kind === 'prompt') {
         const title = shared ? t('Review shared configuration', '确认共用配置变更') : t('Review instruction file', '确认指令文件变更')
         setReview({ title: title + ' · ' + row.name, preview: changes })
       } else await commit(changes)
@@ -152,18 +161,17 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
 
   function deleteRow(row: Row) {
     void work(async () => {
-      const locations = row.locations
+      const locations = kind === 'skill' ? row.locations.filter(item => item.managed && item.direct) : row.locations
       const targets = [...new Set(locations.map(item => item.agent))]
       if (locations.some(item => !item.writable)) {
         throw new Error(t('This row contains a read-only native declaration. Manage it in the original Agent.', '此条目包含只读的原生声明，请在原 Agent 中管理。'))
       }
-      let deleteId = row.asset && (row.asset.project ?? null) === project ? row.asset.id : undefined
-      if (kind === 'skill' && !row.asset && locations[0]) {
-        deleteId = (await command({ action: 'importNative', id: locations[0].id, project })).id
-        if (!deleteId) throw new Error(t('Could not read this skill.', '无法读取此技能。'))
-      }
+      const deleteId = row.asset && (row.asset.project ?? null) === project ? row.asset.id : undefined
       if (targets.length) {
         const changes = await plan(row, targets, false, true, deleteId)
+        if (kind === 'skill' && changes.changes.some(line => line.label === 'backup')) {
+          throw new Error(t('Local changes detected. Back up and disable this copy first.', '发现本地修改。请先单独备份并停用该副本。'))
+        }
         setReview({ title: (kind === 'skill' ? t('Uninstall skill', '卸载技能') : t('Delete', '删除')) + ' · ' + row.name,
           preview: changes, deleteId })
       } else if (deleteId) {
@@ -190,8 +198,8 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
 
   function open(row: Row, folder: boolean) {
     void work(async () => {
-      const location = row.locations.find(item => item.status !== 'overridden') ?? row.locations[0]
-      await command({ action: 'openResource', project, folder, locationId: kind === 'prompt' && row.asset ? undefined : location?.id, assetId: row.asset?.id })
+      const location = row.locations.find(item => !item.backup && item.status !== 'overridden') ?? sourceLocation(row)
+      await command({ action: 'openResource', project, folder, locationId: (kind === 'prompt' || kind === 'skill') && row.asset ? undefined : location?.id, assetId: row.asset?.id })
     })
   }
 
@@ -207,7 +215,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
   }
 
   const canEdit = (row: Row) => !!row.asset || !!sourceLocation(row)
-  const nativeTests = connection?.locations.filter(item => item.status !== 'unsupported' && item.path !== 'DSH profile') ?? []
+  const nativeTests = connection?.locations.filter(item => !item.backup && item.status !== 'unsupported' && item.path !== 'DSH profile') ?? []
   const check = async () => {
     if (!connection || busy) return
     setBusy(true)
@@ -240,6 +248,8 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
           <span className="am-matrix-agent" title={agentLabels[agent]}><AgentIcon agent={agent} /><span>{agentLabels[agent]}</span></span>
         </th>)}<th scope="col">{t('Actions', '操作')}</th></tr></thead>
         <tbody>{rows.length ? rows.map(row => {
+          const skillFiles = kind === 'skill' ? sources(row) : []
+          const parked = skillFiles.some(item => item.backup)
           const check = checks?.find(result => result.id === row.asset?.id)
           const description = kind === 'skill' ? (row.asset?.kind === 'skill' ? row.asset.description : row.locations[0]?.description)
             : kind === 'prompt' && !row.asset ? row.locations[0]?.path : kind === 'mcp' && row.asset?.kind === 'mcp' ? row.asset.spec.transport : undefined
@@ -247,6 +257,10 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
           const unchecked = agents.filter(agent => !applied(shown(row.locations, agent)) && canToggle(row, agent, kind))
           return <tr key={row.id}>
             <th scope="row"><span className="am-resource-name" title={row.name}>{row.name}</span>
+              {kind === 'skill' && <Button size="sm" className="am-source-button" aria-label={t('Skill sources','技能来源') + ' · ' + row.name} onClick={() => setChoice({ row })} disabled={blocked}>
+                {row.asset ? t('Sources','来源') : t('External · Import','未托管 · 导入')} {skillFiles.length || ''}
+                {parked && t(' · Backed up',' · 已备份')}
+              </Button>}
               {check?.status === 'available' && <Button size="sm" variant="outline" className="am-upgrade" disabled={blocked} onClick={() => setUpgrade(check)}>
                 {t('Upgrade', '升级')} · {check.revision?.slice(0, 7)}
               </Button>}
@@ -256,6 +270,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
             </th>
             {agents.map(agent => {
               const item = shown(row.locations, agent)
+              const inherited = kind === 'skill' && row.locations.some(loc => loc.agent === agent && !loc.direct && applied(loc))
               const status = item?.status === 'pending' ? t('Local approval required', '待本机启用')
                 : item?.status === 'overridden' ? t('Overridden', '已覆盖')
                   : kind === 'prompt' && !row.asset ? t('Native instruction file', '原生指令文件') : undefined
@@ -263,13 +278,14 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
                 <Checkbox className="am-matrix-checkbox" label={row.name + ' · ' + agentLabels[agent]} checked={applied(item)} disabled={blocked || !canToggle(row, agent, kind)}
                   onChange={value => toggle(row, [agent], value)} />
                 {item && effective(item) && <EffectiveMark t={t} />}
+                {inherited && <button type="button" className="am-shared" aria-label={row.name + ' · ' + agentLabels[agent] + t(' shared sources',' 共享来源')} onClick={() => setChoice({ row })}>{t('Shared','共享')}</button>}
               </div></td>
             })}
             <td><div className="am-resource-actions">
               {kind === 'skill' ? <>
                 <RowButton label={t('Open directory', '打开目录')} name={row.name} disabled={blocked} onClick={() => open(row, true)}><IconFolderOpenOutlineRegular size={16} /></RowButton>
                 <RowButton label={t('Open document', '打开文档')} name={row.name} disabled={blocked} onClick={() => open(row, false)}><IconDeliverDocRegular size={16} /></RowButton>
-                <RowButton label={t('Uninstall', '卸载')} name={row.name} disabled={blocked || row.locations.some(item => !item.writable)} onClick={() => row.locations.length ? deleteRow(row) : setRemove(row)}><IconTrashOutlineRegular size={16} /></RowButton>
+                <RowButton label={t('Uninstall', '卸载')} name={row.name} disabled={blocked || !row.asset || parked || skillFiles.some(item => item.managed && !item.direct)} onClick={() => row.locations.some(item => item.managed) ? deleteRow(row) : setRemove(row)}><IconTrashOutlineRegular size={16} /></RowButton>
               </> : kind === 'mcp' ? <>
                 <RowButton label={t('Edit', '编辑')} name={row.name} disabled={blocked || !canEdit(row)} onClick={() => edit(row)}><IconEditOutlineRegular size={16} /></RowButton>
                 <McpMenu t={t} name={row.name} disabled={blocked} items={[
@@ -292,6 +308,21 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
     {!!snapshot.errors.length && <details className="am-diagnostics"><summary>{t('Configuration diagnostics', '配置诊断')} ({snapshot.errors.length})</summary>
       <ul>{snapshot.errors.map((failure, index) => <li key={index}><AgentLabel agent={failure.agent} /> {failure.message}</li>)}</ul>
     </details>}
+    {choice && <SkillSources {...{ choice, remote, project, t }} close={() => setChoice(undefined)}
+      toggle={(item, resync) => { setChoice(undefined); toggle(choice.row, [item.agent], !!item.backup, item, resync) }}
+      select={item => {
+        setChoice(undefined)
+        void work(async () => {
+          const { id } = await command({ action: 'importNative', project, id: item.id })
+          if (!id) throw new Error(t('Import failed','导入失败'))
+          setChecks(undefined)
+          refresh()
+          if (choice.agent) {
+            const changes = await plan(choice.row, [choice.agent], !!choice.enable, false, id, choice.enable ? undefined : item)
+            setReview({ title: (choice.enable ? t('Enable','启用') : t('Back up and disable','备份并停用')) + ' · ' + choice.row.name, preview: changes })
+          }
+        })
+      }} />}
     {form && <ResourceForm t={t} kind={form.kind} asset={form.asset} busy={busy} pickDirectory={pickDirectory} close={() => setForm(undefined)}
       act={async input => {
         setBusy(true)

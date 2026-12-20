@@ -2,10 +2,11 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { Asset, SkillCheck } from '../shared/contracts.ts'
 import { errorText, hash, inside, verifyWritePath } from './files.ts'
 import { digestBundle, importGitSkill, placeBundle, saveBundle, skillManifest } from './skills.ts'
+import { switchSkillLink, verifyManagedLink } from './skill-sync.ts'
 import type { MarketStore } from './storage.ts'
 
 type Skill = Extract<Asset, { kind: 'skill' }>
-type Target = { path: string; digest: string }
+type Target = { path: string; digest: string; mode?: 'link' | 'copy' }
 
 async function inspect(root: string, skill: Skill, revision: string, targets: Target[]) {
   const folder = skill.gitDirectory || '.'
@@ -25,8 +26,8 @@ export class GitSkillUpdates {
   constructor(private store: MarketStore, private dataDir: string, private checkout = importGitSkill) {}
 
   private targets(id: string) {
-    return [...this.store.table('skills').entries()].filter(([, row]) => row.assetId === id)
-      .map(([path, row]) => ({ path, digest: row.digest })).sort((a, b) => a.path.localeCompare(b.path))
+    return [...this.store.table('skills').entries()].filter(([, row]) => row.assetId === id && !row.backup)
+      .map(([path, row]) => ({ path, digest: row.digest, mode: row.mode })).sort((a, b) => a.path.localeCompare(b.path))
   }
 
   async check(ids: string[], signal?: AbortSignal): Promise<SkillCheck[]> {
@@ -78,9 +79,12 @@ export class GitSkillUpdates {
       const cache = (digest: string) => join(this.dataDir, 'skills', id, digest)
       const anchor = (path: string) => item.project && inside(item.project, path) ? item.project : dirname(dirname(path))
       const changes = targets.filter(row => row.digest !== next.digest)
-      for (const { path, digest } of changes) {
-        await verifyWritePath(anchor(path), path)
-        if (await digestBundle(path) !== digest) throw new Error('Local changes or missing skill: ' + path)
+      for (const { path, digest, mode } of changes) {
+        if (mode === 'link') await verifyManagedLink(path, anchor(path), cache(digest))
+        else {
+          await verifyWritePath(anchor(path), path)
+          if (await digestBundle(path) !== digest) throw new Error('Local changes or missing skill: ' + path)
+        }
         if (await digestBundle(cache(digest)) !== digest) throw new Error('Missing original skill backup')
       }
       signal?.throwIfAborted()
@@ -92,17 +96,19 @@ export class GitSkillUpdates {
       try {
         for (const target of changes) {
           signal?.throwIfAborted()
-          await placeBundle(destination, target.path, anchor(target.path), target.digest, next.digest)
+          if (target.mode === 'link') await switchSkillLink(target.path, anchor(target.path), cache(target.digest), destination)
+          else await placeBundle(destination, target.path, anchor(target.path), target.digest, next.digest)
           written.push(target)
-          await skills.put(target.path, { assetId: id, digest: next.digest })
+          await skills.put(target.path, { assetId: id, digest: next.digest, mode: target.mode })
         }
         await assets.put(id, { ...item, digest: next.digest, gitRevision: revision, description: next.description })
       } catch (error) {
         const failures: string[] = []
-        for (const { path, digest } of written.reverse()) {
+        for (const { path, digest, mode } of written.reverse()) {
           try {
-            await placeBundle(cache(digest), path, anchor(path), next.digest, digest)
-            await skills.put(path, { assetId: id, digest })
+            if (mode === 'link') await switchSkillLink(path, anchor(path), destination, cache(digest))
+            else await placeBundle(cache(digest), path, anchor(path), next.digest, digest)
+            await skills.put(path, { assetId: id, digest, mode })
           } catch { failures.push(path) }
         }
         if (failures.length) throw new Error('Could not restore: ' + failures.join(', '))

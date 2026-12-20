@@ -236,3 +236,13 @@
   background: var(--dsw-alias-label-primary, CanvasText); color: var(--dsw-alias-bg-base, Canvas);
   box-shadow: 0 2px 8px #0002;
 }
+
+.am-page .am-matrix .am-source-button {
+  margin-block: 2px; max-inline-size: 100%; padding: 2px 6px; block-size: auto;
+  font-size: 12px; color: var(--am-muted); background: var(--am-surface);
+}
+.am-page .am-matrix .am-source-button:hover { color: inherit; }
+.am-page .am-matrix-cell:has(.am-shared) { flex-direction: column; }
+.am-page .am-matrix-cell:has(.am-shared) .am-effective { inset-block-start: 8px; }
+.am-page .am-shared { background: none; border: 0; color: var(--am-muted); font-size: 11px; padding: 0 4px; cursor: pointer; }
+.am-page .am-shared:hover, .am-page .am-shared:focus-visible { text-decoration: underline; color: inherit; }

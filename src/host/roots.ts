@@ -34,15 +34,14 @@ export async function openCodeFile(roots: Roots, project: string | null) {
 
 export function skillDirectory(roots: Roots, agent: Agent, project: string | null): string {
   if (project) return join(project, { dsh: '.dsh', claude: '.claude', codex: '.agents', opencode: '.opencode', pi: '.pi' }[agent], 'skills')
-  return join(agent === 'codex' ? roots.home + '/.agents' : roots[agent], 'skills')
+  return join(roots[agent], 'skills')
 }
 
 export function skillSources(roots: Roots, agent: Agent, project: string | null): string[] {
   const result = [skillDirectory(roots, agent, project)]
   const shared = project ? join(project, '.agents', 'skills') : join(roots.shared, 'skills')
-  if (agent !== 'claude' && agent !== 'codex') result.push(shared)
+  if (agent !== 'claude') result.push(shared)
   if (agent === 'opencode') result.push(project ? join(project, '.claude', 'skills') : join(roots.claude, 'skills'))
-  if (agent === 'codex' && !project) result.push(join(roots.codex, 'skills'))
   return [...new Set(result)]
 }
 

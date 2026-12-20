@@ -1,14 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { lstat, readlink, realpath, unlink } from 'node:fs/promises'
+import { unlink } from 'node:fs/promises'
 import { agents, type Agent, type Asset, type Preview, type PreviewRequest, type Result } from '../shared/contracts.ts'
-import { atomicText, directory, errorText, hash, missing, readText, record, verifyWritePath } from './files.ts'
+import { atomicText, directory, errorText, hash, readText, record, verifyWritePath } from './files.ts'
 import { dshServerNames, writeDshUser, type ProjectMcp } from './dsh.ts'
 import { documents, Inventory, type Entry } from './inventory.ts'
 import { inactiveWithoutRemoval, nativeSpec, nativeValue, renderMcp, validProjectDsh, type McpDocument } from './mcp.ts'
 import { instructions, instructionTarget, skillDirectory, skillSources } from './roots.ts'
-import { digestBundle, placeBundle } from './skills.ts'
+import { skillPlan } from './skill-sync.ts'
 import { applyPrompt, promptBlock, removePrompt } from './prompt.ts'
 export { applyPrompt } from './prompt.ts'
 import type { MarketStore } from './storage.ts'
@@ -46,10 +46,14 @@ export class Changes {
         }
         const sources = inventory?.values.filter(({ view, instruction }) => {
           if (view.agent !== agent || view.kind !== input.kind) return false
-          if (input.kind === 'skill') return input.locationIds?.includes(view.id) ?? false
+          if (input.kind === 'skill') {
+            if (input.shared && (agent !== 'codex' || base)) throw new Error('Invalid shared skill scope')
+            return view.direct === !input.shared && !!input.locationIds?.includes(view.id)
+          }
           return input.kind === 'prompt' && !input.locationId && (input.action === 'apply' || input.action === 'remove') &&
             instruction !== undefined && !!promptBlock(instruction, input.assetId)
         }) ?? []
+        if (input.kind === 'skill' && sources.length > 1) throw new Error('此目录中存在同名技能，请在来源中选择具体路径。')
         for (const source of sources.length ? sources : [undefined]) {
           const change = input.kind === 'mcp' ? await this.mcp(input, agent, base, version, signal)
             : input.kind === 'skill' ? await this.skill(input, agent, base, source)
@@ -186,49 +190,15 @@ export class Changes {
 
   private async skill(input: Extract<PreviewRequest, { kind: 'skill' }>, agent: Agent, base: string | null, selected?: Entry): Promise<Operation> {
     const item = this.asset(input.assetId, 'skill')
-    if (selected?.view.name !== undefined && selected.view.name !== item.name) throw new Error('The skill source changed')
-    if (selected && (!selected.view.writable || !selected.skillDirectory)) throw new Error('This skill is managed by the original Agent')
-    const path = selected?.skillDirectory ?? join(skillDirectory(this.inventory.roots, agent, base), item.name)
-    const root = base ?? dirname(dirname(path))
-    const isLink = (await lstat(path).catch(error => { if (!missing(error)) throw error }))?.isSymbolicLink()
-    if (isLink) {
-      if (!selected || input.action !== 'remove') throw new Error('A linked skill already uses this destination')
-      await verifyWritePath(root, dirname(path))
-      const link = await readlink(path)
-      if (await digestBundle(await realpath(path)) !== item.digest) throw new Error('Linked skill differs from the saved source')
-      return {
-        view: { agents: [agent], path, before: item.name + '\n' + link, after: '', label: input.action },
-        commit: async () => {
-          await verifyWritePath(root, dirname(path))
-          if (await readlink(path) !== link || await digestBundle(await realpath(path)) !== item.digest) throw new Error('Skill link changed since preview')
-          await unlink(path)
-          await this.store.table('skills').delete(path)
-          return result(path, 'updated')
-        },
-      }
-    }
-    await verifyWritePath(root, path)
-    const before = await digestBundle(path)
-    const recorded = this.store.table('skills').get(path)
-    const next = input.action === 'remove' ? null : item.digest
-    if (before !== null && before !== next && (!recorded || recorded.digest !== before || recorded.assetId !== item.id) && !(selected && before === item.digest)) {
-      throw new Error('Existing skill has local changes or belongs to a different source')
-    }
-    const source = next ? join(this.dataDir, 'skills', item.id, next) : null
-    if (source && await digestBundle(source) !== next) throw new Error('Managed skill files have changed')
-    return {
-      view: { agents: [agent], path, before: before ? item.name + '\n' + before : '', after: next ? item.name + '\n' + next : '', label: input.action },
-      commit: async () => {
-        if (before === next) {
-          if (next) await this.store.table('skills').put(path, { digest: next, assetId: item.id })
-          return result(path, 'unchanged')
-        }
-        await placeBundle(source, path, root, before, next)
-        if (next) await this.store.table('skills').put(path, { digest: next, assetId: item.id })
-        else await this.store.table('skills').delete(path)
-        return result(path, 'updated')
-      },
-    }
+    if ((item.project ?? null) !== base) throw new Error('Skill scope changed')
+    if (input.shared && (agent !== 'codex' || base)) throw new Error('Invalid shared skill scope')
+    const dir = input.shared ? join(this.inventory.roots.shared, 'skills') : skillDirectory(this.inventory.roots, agent, base)
+    if (selected && (selected.view.name !== item.name || !selected.view.writable || !selected.skillDirectory ||
+      dirname(selected.skillDirectory) !== dir)) throw new Error('The skill source changed')
+    const parked = [...this.store.table('skills').entries()].find(([path, row]) =>
+      row.assetId === item.id && row.backup && row.agent === agent && dirname(path) === dir)
+    const path = selected?.skillDirectory ?? parked?.[0] ?? join(dir, item.name)
+    return skillPlan(this.store, this.dataDir, item, agent, path, base ?? dirname(dir), input.action === 'publish', !!selected, input.resync)
   }
 
   private async prompt(input: Extract<PreviewRequest, { kind: 'prompt' }>, agent: Agent, base: string | null, version: 1 | 2, signal?: AbortSignal, knownPath?: string): Promise<Operation> {

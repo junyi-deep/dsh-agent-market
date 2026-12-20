@@ -85,6 +85,9 @@ export function ReviewChanges({ t, title, preview, busy, apply, close }: {
           {line.error && <small>{t('Blocked', '无法应用')}</small>}
         </Button></li>)}
       </ul>
+      {current?.label === 'resync' && <p className="am-muted">{t('The backup stays on disk. After syncing, you can only restore it manually.', '下方备份仍保留在磁盘，改用托管版后只能手动恢复此备份。')}</p>}
+      {current?.label === 'backup' && <p className="am-muted">{t('The original entry moves to the backup path. Link targets stay untouched. Enable again to restore it.', '原目录或链接将移至下方备份路径，链接指向的文件保持不变。重新勾选可恢复原件。')}</p>}
+      {current?.label === 'restore' && <p className="am-muted">{t('Restore the original entry without replacing any existing files.', '将原件移回原路径，不覆盖已有文件。')}</p>}
       {current?.error && <Feedback error>{current.error}</Feedback>}
       {current && !current.error && <pre className="am-diff" aria-label={t('Configuration changes', '配置差异')}>
         {diffLines(current.before, current.after).flatMap((part, index) => part.value.replace(/\n$/, '').split('\n').map((line, row) => <span key={index + ':' + row} data-change={part.added ? 'add' : part.removed ? 'remove' : 'same'}>

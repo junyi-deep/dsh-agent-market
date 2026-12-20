@@ -3,7 +3,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { randomUUID } from 'node:crypto'
-import { mkdir, rm, stat } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -20,7 +20,7 @@ import { promptBlock, removePrompt } from './prompt.ts'
 import { openLocalPath } from './terminal.ts'
 import { NativeResources } from './native-resources.ts'
 import { Plugins } from './plugins.ts'
-import { dshProjectFile, getRoots } from './roots.ts'
+import { dshProjectFile, getRoots, skillDirectory } from './roots.ts'
 import { Sessions } from './sessions.ts'
 import { GitSkillUpdates } from './skill-updates.ts'
 import { digestBundle, importGitSkill, saveBundle, skillManifest } from './skills.ts'
@@ -89,15 +89,25 @@ class AgentMarket extends TypertRemoteService {
         })
         return native.trim() ? [...applied, { ...view, writable: false }] : applied
       }
+      const installed = view.kind === 'skill' ? this.store.table('skills').get(dirname(view.path)) : undefined
       return [{
-        ...view,
+        ...view, managed: !!installed && !installed.backup,
         conflict: view.kind === 'mcp' && this.inventory.conflicts(values, view.name),
         status: view.agent === 'dsh' && view.kind === 'mcp' && view.scope === 'project' && !trusted && view.status === 'configured' ? 'pending' as const : view.status,
-        assetId: view.kind === 'skill' ? this.store.table('skills').get(dirname(view.path))?.assetId ??
-          matching.find(item => item.kind === 'skill' && item.name === view.name)?.id
+        assetId: view.kind === 'skill' ? installed?.assetId
           : matching.find(item => item.kind === 'mcp' && item.name === view.name)?.id,
       }]
     })
+    for (const [path, record] of this.store.table('skills').entries()) {
+      const { backup, agent } = record
+      if (!backup || !agent) continue
+      const item = this.store.table('assets').get(record.assetId)
+      if (item?.kind !== 'skill' || (item.project ?? null) !== project) continue
+      locations.push({ kind: 'skill', name: item.name, path: join(path, 'SKILL.md'), status: 'disabled',
+        id: 'backup-' + locationId(agent, 'skill', path, item.name), assetId: item.id, backup, agent, writable: true,
+        direct: dirname(path) === skillDirectory(this.roots, agent, project), link: record.link,
+        scope: project ? 'project' : 'user' })
+    }
     const linked = new Set(locations.map(row => row.assetId))
     const assets = records.filter(item => (item.project ?? null) === project || linked.has(item.id)).map(item => item.kind === 'mcp'
       ? { kind: item.kind, id: item.id, name: item.name, project: item.project, spec: c.mcp.parse(mcpDisplay(item.spec)) } : item)
@@ -188,6 +198,16 @@ class AgentMarket extends TypertRemoteService {
         for (const item of items) if (await this.saveMcp(item.name, item.spec, input.overwrite, undefined, base)) imported++
         return { message: String(imported) + ' MCP definition(s) imported' }
       }
+      case 'skillDigests': {
+        const { values } = await this.inventory.collect({ project: base, scope: base ? 'project' : 'user' }, await this.openVersion(signal), signal)
+        const digests: Record<string, string> = {}
+        for (const entry of values) {
+          if (!entry.skillDirectory || !input.ids.includes(entry.view.id)) continue
+          try { digests[entry.view.id] = await digestBundle(await directory(entry.skillDirectory)) ?? '' }
+          catch { digests[entry.view.id] = '' }
+        }
+        return { digests }
+      }
       case 'importNative': {
         const entry = await this.inventory.locate(input.id, input.project, await this.openVersion(signal), signal)
         const scope = entry.view.scope === 'project' ? base : null
@@ -226,7 +246,7 @@ class AgentMarket extends TypertRemoteService {
         if (existing?.kind === 'skill') {
           if ([...this.store.table('skills').entries()].some(([, item]) => item.assetId === input.id)) throw new Error('Uninstall this skill from its remaining Agents first')
           await assets.delete(input.id)
-          await rm(join(this.dataDir, 'skills', existing.id), { recursive: true, force: true })
+          // Retain content-addressed history. External links may still use it.
         } else await assets.delete(input.id)
         return { message: 'Removed' }
       }
@@ -290,6 +310,9 @@ class AgentMarket extends TypertRemoteService {
     const existing = [...assets.entries()].find(([, item]) => item.kind === 'skill' && item.name === manifest.name && (item.project ?? null) === project)?.[1]
     if (existing?.kind === 'skill' && (existing.source !== source || existing.gitDirectory !== git?.directory)) {
       throw new Error('A skill of the same name already exists from another source')
+    }
+    if (existing?.kind === 'skill' && existing.digest !== digest) {
+      throw new Error('同名技能已有托管版本，请使用检查更新或先卸载托管版本。')
     }
     const key = existing?.id ?? randomUUID()
     const destination = join(this.dataDir, 'skills', key, digest)

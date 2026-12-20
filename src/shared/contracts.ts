@@ -35,6 +35,7 @@ export const location = z.object({
   id: z.string(), agent, scope: writeScope, path: z.string(), name: z.string(), kind: z.enum(['mcp', 'skill', 'prompt']),
   status: z.enum(['configured', 'disabled', 'inherited', 'overridden', 'pending', 'unsupported']),
   description: z.string().optional(), assetId: z.string().optional(), active: z.boolean().optional(),
+  backup: pathText.optional(), direct: z.boolean().optional(), managed: z.boolean().optional(), link: z.string().optional(),
   runtime: z.string().optional(), conflict: z.boolean().optional(), writable: z.boolean().optional(),
 })
 export type Location = z.infer<typeof location>
@@ -49,7 +50,7 @@ export const targets = z.array(agent).min(1).max(5)
 const previewBase = { project, scope: writeScope, agents: targets }
 export const previewRequest = z.discriminatedUnion('kind', [
   z.strictObject({ ...previewBase, kind: z.literal('mcp'), name, assetId: z.string().optional(), locationId: z.string().optional(), draft: mcp.optional(), action: z.enum(['publish', 'enable', 'disable', 'remove']) }),
-  z.strictObject({ ...previewBase, kind: z.literal('skill'), assetId: z.string(), locationIds: z.array(z.string()).optional(), action: z.enum(['publish', 'remove']) }),
+  z.strictObject({ ...previewBase, kind: z.literal('skill'), assetId: z.string(), locationIds: z.array(z.string()).optional(), shared: z.boolean().optional(), resync: z.boolean().optional(), action: z.enum(['publish', 'remove']) }),
   z.strictObject({ ...previewBase, kind: z.literal('prompt'), assetId: z.string(), draft: text.optional(), action: z.enum(['apply', 'remove', 'replace', 'undo']), locationId: z.string().optional() }),
 ])
 export type PreviewRequest = z.infer<typeof previewRequest>
@@ -71,6 +72,7 @@ export const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('importNative'), id: z.string(), project }),
   z.strictObject({ ...recordScope, action: z.literal('importSkill'), path: pathText }),
   z.strictObject({ ...recordScope, action: z.literal('gitSkill'), url: z.string().max(2048), ref: z.string().max(255), directory: z.string().max(512) }),
+  z.strictObject({ action: z.literal('skillDigests'), project, ids: z.array(z.string()).max(100) }),
   z.strictObject({ action: z.literal('checkSkills'), ids: z.array(z.string()).max(1000) }),
   z.strictObject({ action: z.literal('updateSkill'), id: z.string(), token: z.string().length(64) }),
   z.strictObject({ ...recordScope, action: z.literal('savePrompt'), id: z.string().optional(), title: z.string().trim().min(1).max(160), body: text }),
@@ -86,6 +88,7 @@ export const command = z.discriminatedUnion('action', [
 ])
 export type Command = z.infer<typeof command>
 export const outcome = z.object({
+  digests: z.record(z.string(), z.string()).optional(),
   skills: z.array(skillCheck).optional(),
   message: z.string().optional(), body: z.string().optional(), id: z.string().optional(), next: z.number().nullable().optional(), results: z.array(result).optional(),
 })
