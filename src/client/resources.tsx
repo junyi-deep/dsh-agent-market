@@ -1,3 +1,5 @@
+import { summarizeChanges } from './resource-results.ts'
+import { needsSkillReview, runSkillUpgrades } from './skill-upgrades.ts'
 import { SkillSources, sources, type Choice } from './skill-sources.tsx'
 import { useRef, useState, type ReactNode } from 'react'
 import {
@@ -31,13 +33,14 @@ function canToggle(row: Row, agent: Agent, kind: Kind) {
   return !!row.asset || (kind !== 'prompt' && !!sourceLocation(row))
 }
 
-export function Resources({ kind, snapshot, project, scope, remote, t, pickDirectory, refresh, loading }: {
+export function Resources({ kind, snapshot, project, scope, remote, t, pickDirectory, refresh, loading, onBusyChange }: {
   kind: Kind; snapshot: Snapshot; project: string | null; scope: Scope; remote: MarketRemote; t: T
-  pickDirectory: () => Promise<string | null>; refresh: () => void; loading: boolean
+  pickDirectory: () => Promise<string | null>; refresh: () => void; loading: boolean; onBusyChange?: (busy: boolean) => void
 }) {
   const [query, setQuery] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>()
+  const [busy, setWorking] = useState(false)
+  const setBusy = (next: boolean) => { setWorking(next); onBusyChange?.(next) }
+  const [feedback, setFeedback] = useState<{ message: string; details?: string[]; error?: boolean }>()
   const [announcement, setAnnouncement] = useState('')
   const [form, setForm] = useState<{ kind: FormKind; asset?: Asset; locations?: Location[] }>()
   const [review, setReview] = useState<{ preview: Preview; title: string; deleteId?: string; save?: Command }>()
@@ -47,8 +50,9 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
   const [testResult, setTestResult] = useState<{ message: string; error?: boolean }>()
   const [checking, setChecking] = useState(false)
   const [checks, setChecks] = useState<SkillCheck[]>()
+  const [onlyUpdates, setOnlyUpdates] = useState(false)
   const [choice, setChoice] = useState<Choice>()
-  const [upgrade, setUpgrade] = useState<SkillCheck>()
+  const [upgrades, setUpgrades] = useState<SkillCheck[]>()
   const records = snapshot.assets.filter(item => item.kind === kind)
   const groups = new Map<string, Row>()
   for (const item of records) {
@@ -66,7 +70,12 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
     else groups.set(id, { id, name: item.name, locations: [item] })
   }
   const normalized = query.trim().toLocaleLowerCase()
-  const rows = [...groups.values()].filter(row => [row.name, ...row.locations.flatMap(item => [item.path, item.description ?? '']),
+  const checksById = new Map(checks?.map(item => [item.id, item]))
+  const updatesCount = checks?.filter(item => item.status === 'available').length ?? 0
+  const restricted = onlyUpdates && updatesCount > 0
+  const rows = [...groups.values()]
+    .filter(row => !restricted || (row.asset && checksById.get(row.asset.id)?.status === 'available'))
+    .filter(row => [row.name, ...row.locations.flatMap(item => [item.path, item.description ?? '']),
     row.asset?.kind === 'skill' ? row.asset.description + ' ' + row.asset.source : ''].some(value => value.toLocaleLowerCase().includes(normalized)))
     .sort((a, b) => a.name.localeCompare(b.name))
   const label = kind === 'mcp' ? 'MCP' : kind === 'skill' ? 'Skills' : t('Prompts', '提示词')
@@ -85,20 +94,33 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
 
   const gitSkills = [...groups.values()].flatMap(({ asset }) =>
     asset?.kind === 'skill' && asset.gitRef !== undefined ? [asset.id] : [])
+  const available = rows.flatMap(row => {
+    const check = row.asset && checksById.get(row.asset.id)
+    return check?.status === 'available' && check.token ? [check] : []
+  })
   const scan = () => work(async () => {
     setChecks(undefined)
+    setOnlyUpdates(false)
     setChecking(true)
     try {
-      const response = await command({ action: 'checkSkills', ids: gitSkills })
-      setChecks(response.skills ?? [])
+      const next: SkillCheck[] = []
+      for (let offset = 0; offset < gitSkills.length; offset += 1000) {
+        const response = await command({ action: 'checkSkills', ids: gitSkills.slice(offset, offset + 1000) })
+        next.push(...(response.skills ?? []))
+      }
+      setChecks(next)
     } finally { setChecking(false) }
   })
-  const applyUpgrade = (check: SkillCheck) => work(async () => {
-    setUpgrade(undefined)
-    if (!check.token) return
-    await command({ action: 'updateSkill', id: check.id, token: check.token })
-    setChecks(rows => rows?.map(row => row.id === check.id ? { ...row, status: 'current' } : row))
-    setFeedback({ message: t('Skill and managed copies updated.', '技能和已应用的副本已更新。') })
+  const skillName = (id: string) => records.find(item => item.id === id)?.name ?? id
+  const applyUpgrades = (items: SkillCheck[]) => work(async () => {
+    setUpgrades(undefined)
+    const failed = await runSkillUpgrades(items, async (id, token, index) => {
+      setFeedback({ message: t('Updating', '正在更新') + ' ' + (index + 1) + '/' + items.length + ' · ' + skillName(id) })
+      await command({ action: 'updateSkill', id, token })
+    }, result => setChecks(rows => rows?.map(row => row.id === result.id ? result : row)))
+    if (failed) setOnlyUpdates(false)
+    setFeedback({ error: failed > 0, message: t('Updated', '已更新') + ' ' + (items.length - failed) + '/' + items.length +
+      (failed ? t(' · See failed rows and check again.', ' · 请查看失败条目，处理后重新检查。') : '') })
     refresh()
   })
 
@@ -123,11 +145,25 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
     if (invalid) throw new Error(invalid.error)
     try {
       const outcome = await command({ action: 'apply', id: change.id })
-      const failures = outcome.results?.filter(item => item.status === 'failed') ?? []
-      if (failures.length) throw new Error(failures.map(item => item.message ?? item.path).join('\n'))
-      if (save) await command(save)
-      if (deleteId) await command({ action: 'deleteAsset', id: deleteId })
-      setAnnouncement(t('Configuration updated.', '配置已更新。'))
+      const results = outcome.results ?? []
+      const { updated, unchanged, failures } = summarizeChanges(results)
+      const counts = t('Updated', '已更新') + ' ' + updated + ' · ' + t('Unchanged', '无变化') + ' ' + unchanged
+      const guidance = t('Check the refreshed list before retrying.', '重试前请核对重新读取的配置。')
+      if (failures.length || results.length !== change.changes.length) {
+        const details = failures.map(item => item.path + ' · ' + (item.message || t('Write failed', '写入失败')))
+        if (results.length !== change.changes.length) details.push(t('Missing results for some locations.', '部分路径未返回结果。'))
+        setFeedback({ error: true, message: counts + ' · ' + t('Failed', '失败') + ' ' + failures.length + ' · ' + guidance, details })
+        return
+      }
+      try {
+        if (save) await command(save)
+        if (deleteId) await command({ action: 'deleteAsset', id: deleteId })
+      } catch (caught) {
+        setFeedback({ error: true, message: counts + ' · ' + t('Could not save the resource record.', '未能保存资源记录。') + guidance, details: [showError(caught)] })
+        return
+      }
+      if (results.length > 1) setFeedback({ message: counts })
+      else setAnnouncement(counts)
     } finally { setChecks(undefined); refresh() }
   }
 
@@ -152,6 +188,8 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
       const shared = changes.changes.some(line => line.agents.some(agent => !targets.includes(agent)))
       if (kind === 'skill' && changes.changes.some(line => ['backup', 'restore', 'resync'].includes(line.label))) {
         setReview({ title: (resync ? t('Sync managed version', '同步托管版') : selected ? t('Restore original skill', '恢复原技能') : t('Back up and disable', '备份并停用')) + ' · ' + row.name, preview: changes })
+      } else if (kind === 'mcp' && (targets.length > 1 || changes.changes.length > 1 || row.locations.some(item => item.conflict))) {
+        setReview({ title: t('Review MCP changes', '确认 MCP 配置变更') + ' · ' + row.name, preview: changes })
       } else if (shared || kind === 'prompt') {
         const title = shared ? t('Review shared configuration', '确认共用配置变更') : t('Review instruction file', '确认指令文件变更')
         setReview({ title: title + ' · ' + row.name, preview: changes })
@@ -208,7 +246,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
       const source = sourceLocation(row)
       const body = row.asset?.kind === 'mcp' ? JSON.stringify({ [row.name]: row.asset.spec }, null, 2)
         : source ? (await command({ action: 'inspect', project, id: source.id })).body : undefined
-      if (!body) return
+      if (!body) throw new Error(t('No MCP definition to copy.', '未找到可复制的 MCP 配置。'))
       await navigator.clipboard.writeText(body)
       setFeedback({ message: t('MCP configuration copied.', 'MCP 配置已复制。') })
     })
@@ -217,7 +255,7 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
   const canEdit = (row: Row) => !!row.asset || !!sourceLocation(row)
   const nativeTests = connection?.locations.filter(item => !item.backup && item.status !== 'unsupported' && item.path !== 'DSH profile') ?? []
   const check = async () => {
-    if (!connection || busy) return
+    if (!connection || blocked) return
     setBusy(true)
     setTestResult(undefined)
     try {
@@ -239,33 +277,50 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
       </div>
     </div>
     <span className="am-visually-hidden" role="status">{announcement}</span>
-    {kind === 'skill' && !gitSkills.length && !loading && <p className="am-muted">{t('Update checks require a skill added from Git.', '通过 Git 仓库添加技能后可检查更新。')}</p>}
-    {checks && <p className="am-muted">{t('Checked Git skills', '已检查 Git 技能')} {checks.length} · {t('Available', '可升级')} {checks.filter(c => c.status === 'available').length} · {t('Failed', '失败')} {checks.filter(c => c.status === 'failed').length}</p>}
-    {feedback && <Feedback error={feedback.error}>{feedback.message}</Feedback>}
+    {kind === 'skill' && groups.size > 0 && !gitSkills.length && !loading && <p className="am-muted">{t('Update checks require a skill added from Git.', '通过 Git 仓库添加技能后可检查更新。')}</p>}
+    {checks && <div className="am-row am-update-summary">
+      <span className="am-muted" role="status">
+        {t('Checked Git skills', '已检查 Git 技能')} {checks.length} · {t('Available', '可更新')} {updatesCount} · {t('Failed', '失败')} {checks.filter(c => c.status === 'failed').length}
+      </span>
+      {updatesCount > 0 && <div className="am-actions">
+        <Button size="sm" variant="outline" disabled={blocked} aria-pressed={onlyUpdates} onClick={() => setOnlyUpdates(v => !v)}>
+          {onlyUpdates ? t('Show all', '显示全部') : t('Updates only', '只看可更新')}
+        </Button>
+        {available.length > 1 && <Button size="sm" variant="primary" disabled={blocked} onClick={() => setUpgrades(available)}>
+          {t('Update listed', '批量更新')} ({available.length})
+        </Button>}
+      </div>}
+    </div>}
+    {feedback && <Feedback error={feedback.error}>{feedback.message}
+      {feedback.details?.map((message, index) => <span key={index}><br />{message}</span>)}
+    </Feedback>}
     {loading && !rows.length ? <div className="am-skeleton" aria-label={t('Loading', '正在加载')} role="status"><span /><span /><span /></div>
       : <div className="am-table-scroll"><table className="am-matrix" aria-label={label}>
         <thead><tr><th scope="col">{t('Name', '名称')}</th>{agents.map(agent => <th scope="col" key={agent}>
-          <span className="am-matrix-agent" title={agentLabels[agent]}><AgentIcon agent={agent} /><span>{agentLabels[agent]}</span></span>
+          <span className="am-matrix-agent" data-am-tip={agentLabels[agent]}><AgentIcon agent={agent} /><span>{agentLabels[agent]}</span></span>
         </th>)}<th scope="col">{t('Actions', '操作')}</th></tr></thead>
         <tbody>{rows.length ? rows.map(row => {
           const skillFiles = kind === 'skill' ? sources(row) : []
           const parked = skillFiles.some(item => item.backup)
-          const check = checks?.find(result => result.id === row.asset?.id)
+          const check = row.asset && checksById.get(row.asset.id)
           const description = kind === 'skill' ? (row.asset?.kind === 'skill' ? row.asset.description : row.locations[0]?.description)
             : kind === 'prompt' && !row.asset ? row.locations[0]?.path : kind === 'mcp' && row.asset?.kind === 'mcp' ? row.asset.spec.transport : undefined
           const checked = agents.filter(agent => applied(shown(row.locations, agent)) && canToggle(row, agent, kind))
           const unchecked = agents.filter(agent => !applied(shown(row.locations, agent)) && canToggle(row, agent, kind))
           return <tr key={row.id}>
-            <th scope="row"><span className="am-resource-name" title={row.name}>{row.name}</span>
-              {kind === 'skill' && <Button size="sm" className="am-source-button" aria-label={t('Skill sources','技能来源') + ' · ' + row.name} onClick={() => setChoice({ row })} disabled={blocked}>
-                {row.asset ? t('Sources','来源') : t('External · Import','未托管 · 导入')} {skillFiles.length || ''}
+            <th scope="row"><div className="am-resource-title"><span className="am-resource-name" data-am-tip={row.name}>{row.name}</span>
+              {kind === 'skill' && <Button size="sm" className="am-source-button" data-am-tip={(row.asset ? t('View sources · ', '查看来源 · ') : t('View and import · ', '查看来源并导入 · ')) + row.name} aria-label={t('Skill sources','技能来源') + ' · ' + row.name} onClick={() => setChoice({ row })} disabled={blocked}>
+                {row.asset ? t('Sources', '来源') : t('Import', '导入')}{skillFiles.length > 1 ? ' (' + skillFiles.length + ')' : ''}
                 {parked && t(' · Backed up',' · 已备份')}
               </Button>}
-              {check?.status === 'available' && <Button size="sm" variant="outline" className="am-upgrade" disabled={blocked} onClick={() => setUpgrade(check)}>
-                {t('Upgrade', '升级')} · {check.revision?.slice(0, 7)}
+              {check?.status === 'available' && <Button size="sm" variant="outline" className="am-upgrade" disabled={blocked || !check.token}
+                data-am-tip={t('Update skill and managed copies', '更新技能及托管副本') + ' · ' + row.name + ' · ' + check.paths.length}
+                onClick={() => needsSkillReview(check, row.locations) ? setUpgrades([check]) : void applyUpgrades([check])}>
+                {t('Update', '更新')} · {check.revision?.slice(0, 7)}
               </Button>}
-              {check?.status === 'failed' && <small className="am-check-error">{t('Check failed', '检查失败')} · {check.message}</small>}
-              {description && <small title={description}>{description}</small>}
+              </div>
+              {check?.status === 'failed' && <small className="am-check-error">{t('Failed', '失败')} · {check.message}</small>}
+              {description && <small data-am-tip={description}>{description}</small>}
               {kind === 'mcp' && row.locations.some(item => item.conflict) && <small>{t('Different native definitions', '原生配置不一致')}</small>}
             </th>
             {agents.map(agent => {
@@ -274,11 +329,13 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
               const status = item?.status === 'pending' ? t('Local approval required', '待本机启用')
                 : item?.status === 'overridden' ? t('Overridden', '已覆盖')
                   : kind === 'prompt' && !row.asset ? t('Native instruction file', '原生指令文件') : undefined
-              return <td key={agent}><div className="am-matrix-cell" title={item ? [item.path, status].filter(Boolean).join(' · ') : undefined}>
+              const hint = [agentLabels[agent], status, item?.path].filter(Boolean).join(' · ')
+              return <td key={agent}><div className="am-matrix-cell" data-am-tip={hint}>
                 <Checkbox className="am-matrix-checkbox" label={row.name + ' · ' + agentLabels[agent]} checked={applied(item)} disabled={blocked || !canToggle(row, agent, kind)}
                   onChange={value => toggle(row, [agent], value)} />
                 {item && effective(item) && <EffectiveMark t={t} />}
-                {inherited && <button type="button" className="am-shared" aria-label={row.name + ' · ' + agentLabels[agent] + t(' shared sources',' 共享来源')} onClick={() => setChoice({ row })}>{t('Shared','共享')}</button>}
+                {item?.status === 'pending' && <span className="am-shared">{t('Pending', '待启用')}</span>}
+                {inherited && <button type="button" className="am-shared" disabled={blocked} aria-label={row.name + ' · ' + agentLabels[agent] + t(' shared sources',' 共享来源')} onClick={() => setChoice({ row })}>{t('Shared','共享')}</button>}
               </div></td>
             })}
             <td><div className="am-resource-actions">
@@ -303,12 +360,12 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
               </> : <RowButton label={t('Open document', '打开文档')} name={row.name} disabled={blocked} onClick={() => open(row, false)}><IconDeliverDocRegular size={16} /></RowButton>}
             </div></td>
           </tr>
-        }) : <tr><td colSpan={7}><Empty>{t('No matching entries.', '没有符合条件的条目。')}</Empty></td></tr>}</tbody>
+        }) : <tr><td colSpan={7}><Empty>{normalized || restricted ? <>{t('No matching entries.', '没有符合条件的条目。')} <Button size="sm" onClick={() => { setQuery(''); setOnlyUpdates(false) }}>{t('Clear filters', '清除筛选')}</Button></> : kind === 'skill' ? t('Add a local or GitHub skill to get started.', '可从本地目录或 GitHub 添加技能。') : kind === 'mcp' ? t('Create or import an MCP server.', '可新建 MCP 或导入已有配置。') : t('Create a prompt to apply it to an Agent.', '新建提示词后即可应用到 Agent。')}</Empty></td></tr>}</tbody>
       </table></div>}
     {!!snapshot.errors.length && <details className="am-diagnostics"><summary>{t('Configuration diagnostics', '配置诊断')} ({snapshot.errors.length})</summary>
       <ul>{snapshot.errors.map((failure, index) => <li key={index}><AgentLabel agent={failure.agent} /> {failure.message}</li>)}</ul>
     </details>}
-    {choice && <SkillSources {...{ choice, remote, project, t }} close={() => setChoice(undefined)}
+    {choice && <SkillSources {...{ choice, remote, project, t }} disabled={blocked} close={() => setChoice(undefined)}
       toggle={(item, resync) => { setChoice(undefined); toggle(choice.row, [item.agent], !!item.backup, item, resync) }}
       select={item => {
         setChoice(undefined)
@@ -323,8 +380,9 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
           }
         })
       }} />}
-    {form && <ResourceForm t={t} kind={form.kind} asset={form.asset} busy={busy} pickDirectory={pickDirectory} close={() => setForm(undefined)}
+    {form && <ResourceForm t={t} existingNames={groups} kind={form.kind} asset={form.asset} busy={busy} pickDirectory={pickDirectory} close={() => setForm(undefined)}
       act={async input => {
+        if (busy) return
         setBusy(true)
         setFeedback(undefined)
         try {
@@ -340,8 +398,15 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
             setReview({ title: t('Apply edited configuration', '应用编辑后的配置') + ' · ' + form.asset?.name, preview: next, save })
             return {}
           }
-          return await command(save)
-        } finally { setBusy(false); setChecks(undefined); refresh() }
+          const result = await command(save)
+          if (!result.skillDirectories) {
+            setChecks(undefined)
+            setQuery('')
+            refresh()
+            if (kind === 'skill') setFeedback({ message: t('Skill added. Select Agents to enable it.', '技能已添加，勾选目标 Agent 即可启用。') })
+          }
+          return result
+        } finally { setBusy(false) }
       }} />}
     {remove && <Confirm t={t} title={(kind === 'skill' ? t('Uninstall skill', '卸载技能') : t('Delete', '删除')) + ' · ' + remove.name}
       label={kind === 'skill' ? t('Uninstall', '卸载') : t('Delete', '删除')} close={() => setRemove(undefined)} confirm={() => deleteRow(remove)} />}
@@ -349,24 +414,27 @@ export function Resources({ kind, snapshot, project, scope, remote, t, pickDirec
       apply={() => void work(async () => {
         try { await commit(review.preview, review.deleteId, review.save) } finally { setReview(undefined) }
       })} />}
-    {upgrade && <Dialog t={t} title={t('Upgrade skill', '升级技能') + ' · ' + records.find(a => a.id === upgrade.id)?.name} close={() => setUpgrade(undefined)}>
+    {upgrades && <Dialog t={t} title={t('Review skill updates', '确认技能更新') + ' · ' + upgrades.length} busy={busy} close={() => setUpgrades(undefined)}>
       <div className="am-form">
-        <p>{t('Target Git commit', '目标 Git 提交')} <code>{upgrade.revision?.slice(0, 12)}</code></p>
-        <p>{upgrade.paths.length ? t('These managed copies will also be updated. Local changes stop the upgrade.', '将同步更新下列已应用的副本。如有本地修改，将停止升级。')
-          : t('Only the saved skill will be updated.', '仅更新此技能，未应用到其他位置。')}</p>
-        {!!upgrade.paths.length && <pre className="am-code">{upgrade.paths.join('\n')}</pre>}
-        <div className="am-actions am-end"><Button onClick={() => setUpgrade(undefined)}>{t('Cancel', '取消')}</Button>
-          <Button variant="primary" disabled={blocked} onClick={() => void applyUpgrade(upgrade)}>{t('Upgrade now', '确认升级')}</Button></div>
+        <p>{t('Review shared and managed paths. Skills with local changes will be skipped.', '请核对共享路径和托管副本。有本地修改的技能会跳过。')}</p>
+        <ul className="am-list am-change-list">{upgrades.map(entry => <li key={entry.id} className="am-list-row">
+          <span><strong>{skillName(entry.id)}</strong> · {entry.revision?.slice(0, 12)}
+            {entry.paths.length ? entry.paths.map(path => <small key={path}>{path}</small>) : <small>{t('No managed copies', '暂无托管副本')}</small>}
+          </span>
+        </li>)}</ul>
+        <div className="am-actions am-end"><Button onClick={() => setUpgrades(undefined)}>{t('Cancel', '取消')}</Button>
+          <Button variant="primary" disabled={blocked} onClick={() => void applyUpgrades(upgrades)}>{t('Update now', '确认更新')}</Button></div>
       </div>
     </Dialog>}
-    {connection && <Dialog t={t} title={t('Check connectivity', '检查连通性') + ' · ' + connection.name} close={() => { if (!busy) setConnection(undefined) }}>
+    {connection && <Dialog t={t} busy={busy} title={t('Check connectivity', '检查连通性') + ' · ' + connection.name} close={() => { if (!busy) setConnection(undefined) }}>
       <div className="am-form">
-        {(nativeTests.length > 1 || (nativeTests.length && connection.asset)) ? <Select label={t('Configuration to test', '检查的配置')} value={testSource} change={id => { setTestSource(id); setTestResult(undefined) }}
-          options={[...nativeTests.map(item => ({ id: item.id, label: <AgentLabel agent={item.agent} /> })), ...(connection.asset ? [{ id: '', label: t('Saved configuration', '已保存的配置') }] : [])]} /> : null}
+        <p>{t('Testing starts the configured stdio command or contacts the HTTP endpoint. Only test sources you trust.', '检查时将运行配置中的 stdio 命令或访问 HTTP 地址。请仅测试可信来源。')}</p>
+        {(nativeTests.length > 1 || (nativeTests.length && connection.asset)) ? <Select disabled={busy} label={t('Configuration to test', '检查的配置')} value={testSource} change={id => { setTestSource(id); setTestResult(undefined) }}
+          options={[...nativeTests.map(item => ({ id: item.id, label: <><AgentLabel agent={item.agent} /> · {item.path}</> })), ...(connection.asset ? [{ id: '', label: t('Saved configuration', '已保存的配置') }] : [])]} /> : <p className="am-muted">{nativeTests[0]?.path ?? t('Saved configuration', '已保存的配置')}</p>}
         {testResult && <Feedback error={testResult.error}>{testResult.message}</Feedback>}
         <div className="am-actions am-end">
           <Button type="button" onClick={() => setConnection(undefined)} disabled={busy}>{t('Close', '关闭')}</Button>
-          <Button type="button" variant="primary" onClick={() => void check()} disabled={busy}>{busy ? t('Checking…', '正在检查…') : t('Test connection', '测试连接')}</Button>
+          <Button type="button" variant="primary" onClick={() => void check()} disabled={blocked}>{busy ? t('Checking…', '正在检查…') : t('Test connection', '测试连接')}</Button>
         </div>
       </div>
     </Dialog>}

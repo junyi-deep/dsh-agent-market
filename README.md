@@ -2,9 +2,18 @@
 
 Agent Market 是一个 DeepSeek Harness 插件，用来在同一处管理本机 DSH、Claude Code、Codex、OpenCode 和 Pi 的 MCP、Skills、插件、提示词、命令、Hooks、自定义代理和会话。
 
+[功能地图与边界用例](docs/ux-audit.md) · [交互与布局](docs/ui-layout.md) · [更新日志](CHANGELOG.md)
+
+## 0.9.1 使用要点
+
+- 添加 Skill 时可粘贴 GitHub 仓库、目录、`SKILL.md` 网页或 `owner/repo`。检查自动识别的仓库、分支和目录。分支名含斜杠时可手动调整。仓库内有多个技能时先选择目标目录。
+- 在「插件」或「Skills」点击「检查更新」，可筛选出有新版的条目。插件行末的循环箭头用于更新，检测到新版时会同时显示「更新」文字。批量更新会先列出目标。插件以原生管理器实际安装的版本为准。Pi 项目操作保留单独授权，涉及共享路径的技能要先核对影响范围。
+- 插件市场内可搜索名称、标识、来源、版本或简介。大市场按每页 80 项显示，搜索覆盖所选市场的全部条目。
+- 会话阅读器可在已加载的消息中查找，按 Esc 返回列表。此功能无需启用跨会话正文索引。
+
 ## 安装
 
-Agent Market `0.8.0` 对应 DSH `>=0.3.0-rc.1 <0.4.0-0`，支持 macOS 和原生 Windows。此范围包含 0.3.0-rc.2 和同一 0.3 系列后续版本，0.4 的预发布版不在范围内。仍在使用 DSH `0.2.3-alpha.4` 时请保留 Agent Market [`0.5.0`](https://github.com/junyi-deep/dsh-agent-market/tree/86c93461b2bfa0a4bbae8a9112615f4ce0ae8263)。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
+Agent Market `0.9.1` 对应 DSH `>=0.3.0-rc.1 <0.4.0-0`，支持 macOS 和原生 Windows。此范围包含 0.3.0-rc.2 和同一 0.3 系列后续版本，0.4 的预发布版不在范围内。仍在使用 DSH `0.2.3-alpha.4` 时请保留 Agent Market [`0.5.0`](https://github.com/junyi-deep/dsh-agent-market/tree/86c93461b2bfa0a4bbae8a9112615f4ce0ae8263)。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
 
 ### 通过「发现」安装和更新
 
@@ -50,13 +59,13 @@ dsh plugin --profile web add "git+https://github.com/junyi-deep/dsh-agent-market
 ## Skills 的安装和恢复
 
 - 勾选框表示该 Agent 自己目录里的安装状态。「共享」表示仍有其他目录可提供同名技能，取消勾选后该 Agent 仍可能读到共享版本。用户级 Codex 只写 `~/.codex/skills`，共享的 `~/.agents/skills` 要在「来源」中单独操作。项目级 Codex 使用项目的 `.agents/skills`，修改前确认受影响的 Agent。Claude Code 目录也可被 OpenCode 读取。
-- 通过「未托管 · 导入」查看路径、链接目标和内容摘要。选择一个版本作为托管源，原安装不变。每个范围按名称保存一份托管源，存放在 `$DSH_HOME/agent-market/skills/<ID>/<内容摘要>`。新增安装优先使用目录软链接，Windows 使用目录联接，系统不允许链接时回退为复制。项目链接指向本机，请勿提交到共享仓库。
+- 通过技能名称右侧的「导入」查看路径、链接目标和内容摘要。选择一个版本作为托管源，原安装不变。每个范围按名称保存一份托管源，存放在 `$DSH_HOME/agent-market/skills/<ID>/<内容摘要>`。新增安装优先使用目录软链接，Windows 使用目录联接，系统不允许链接时回退为复制。项目链接指向本机，请勿提交到共享仓库。
 - 停用外部链接、外部目录或有本地修改的副本时，先预览实际路径和备份位置。确认后原件移到 `$DSH_HOME/agent-market/backups`，链接目标保持原样。跨卷移动失败时保留原件。重新勾选可恢复，若原位置被占用会停止。也可在「来源」选择「同步托管版」，原备份继续保留，需手动恢复。
 - 卸载只处理托管安装。先恢复已备份的原件或同步托管版，再卸载。托管源的历史版本会保留在本机，避免破坏其他工具引用的文件。直接编辑托管软链接里的文件会影响同一版本的其他链接，Git 升级会检查内容并阻止覆盖。
 
 ## Windows 导入 Git 技能
 
-填写仓库的 HTTPS 地址、分支或标签、仓库内包含 `SKILL.md` 的相对目录。导入和更新使用独立 Git 配置，不读取系统和用户 Git 配置。
+粘贴 GitHub 链接或仓库 HTTPS 地址，核对分支、标签和目录。导入和更新使用独立 Git 配置，不读取系统和用户 Git 配置。
 
 若 Windows Schannel 返回 `CRYPT_E_NO_REVOCATION_CHECK` 或 `CRYPT_E_REVOCATION_OFFLINE`，插件仅对本次拉取用 Git 的 OpenSSL 后端重试一次。OpenSSL 校验证书链和主机名，但不执行 Schannel 的在线吊销查询。重试优先使用 `GIT_SSL_CAINFO` 指定的 CA 文件，未指定时使用 Node.js 默认信任的 CA。不会修改全局 Git 配置。
 

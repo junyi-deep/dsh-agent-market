@@ -87,10 +87,17 @@ export class Plugins {
       }]
     })
     if (input.discovery) {
+      const known = new Set(entries.map(entry => entry.id))
       for (const item of rows(record(raw).available)) {
         const data = record(item)
         const id = string(data.pluginId ?? data.id)
-        if (id && !entries.some(entry => entry.id === id)) entries.push({ id, title: string(data.name) ?? id, source: string(data.marketplaceName ?? data.marketplace), enabled: false, installed: false, scope: input.scope === 'project' ? 'project' : 'user', actions: ['install'] })
+        if (!id || known.has(id)) continue
+        known.add(id)
+        entries.push({
+          id, title: string(data.name) ?? id, source: string(data.marketplaceName ?? data.marketplace),
+          description: string(data.description)?.trim(), version: string(data.version),
+          enabled: false, installed: false, scope: input.scope === 'project' ? 'project' : 'user', actions: ['install'],
+        })
       }
     }
     const sources = await this.marketplaces('claude', catalogs, signal)
@@ -109,11 +116,22 @@ export class Plugins {
       catch { message = 'This Codex CLI did not return its plugin catalog. Configuration declarations are shown.' }
     }
     const entries: Plugin[] = []
-    const catalog = [...rows(found.installed), ...rows(found.available)].map(record)
-    const ids = new Set([...Object.keys(user), ...Object.keys(local), ...catalog.map(row => string(row.pluginId)).filter((id): id is string => !!id)])
+    const indexById = (items: unknown) => {
+      const index = new Map<string, Record<string, unknown>>()
+      for (const item of rows(items)) {
+        const row = record(item)
+        const id = string(row.pluginId)
+        if (id && !index.has(id)) index.set(id, row)
+      }
+      return index
+    }
+    const installedById = indexById(found.installed)
+    const availableById = indexById(found.available)
+    const ids = new Set([...Object.keys(user), ...Object.keys(local), ...installedById.keys(), ...availableById.keys()])
     for (const id of ids) {
-      const installed = rows(found.installed).map(record).find(item => item.pluginId === id)
-      const current = installed ?? catalog.find(item => item.pluginId === id)
+      const installed = installedById.get(id)
+      const available = availableById.get(id)
+      const current = installed ?? available
       const own = input.scope === 'project' || (input.scope === 'effective' && Object.hasOwn(local, id))
       if (own && !Object.hasOwn(local, id) && !installed && !Object.hasOwn(user, id)) continue
       const declaration = record(own ? local[id] ?? user[id] : user[id])
@@ -123,8 +141,8 @@ export class Plugins {
           : version ? ['install'] as const : []
       entries.push({
         id, title: string(current?.name) ?? id, enabled: declaration.enabled !== false && (declaration.enabled === true || current?.enabled !== false), installed: present,
-        scope: own ? 'project' : 'user', path: own ? localFile ?? undefined : userFile, version: string(current?.version),
-        source: string(current?.marketplaceName), actions: [...manageable],
+        scope: own ? 'project' : 'user', path: own ? localFile ?? undefined : userFile, version: string(present ? installed?.version : available?.version),
+        source: string(current?.marketplaceName), description: string(current?.description)?.trim() || string(available?.description)?.trim(), actions: [...manageable],
       })
     }
     const sources = version ? await this.marketplaces('codex', catalogs, signal) : []

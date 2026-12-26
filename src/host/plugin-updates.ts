@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-plugin-manager'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { gt, valid } from 'semver'
 import type { Plugin, PluginList, PluginRequest } from '../shared/contracts.ts'
 import { jsonDocument } from './config-files.ts'
@@ -119,8 +119,9 @@ export async function checkPluginUpdates(ctx: Context, roots: Roots, request: Pl
       if (!name) return
       const info = record(known[name])
       const origin = record(info.source)
-      const root = string(catalog.installLocation ?? catalog.root ?? info.installLocation)
-      if (!root) return
+      const location = string(catalog.installLocation ?? catalog.root ?? info.installLocation)
+      if (!location || !isAbsolute(location)) return
+      const root = resolve(location)
       const meta = agent === 'codex' ? await readJson(join(root, '.codex-marketplace-install.json')) : {} as Catalog
       const src = record(catalog.marketplaceSource)
       const repo = github(origin.repo ?? origin.url ?? catalog.repo ?? catalog.url ?? (src.sourceType === 'git' ? src.source : meta.source))

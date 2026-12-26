@@ -135,6 +135,18 @@ test('Codex checks a local marketplace without updating it or escaping a relativ
   assert.equal(result.entries[0]?.latest, '2.0.0')
 })
 
+test('local Claude catalog accepts absolute roots with redundant path components', async t => {
+  const root = await sandbox(t)
+  await mkdir(join(root, '.claude-plugin'))
+  await writeFile(join(root, '.claude-plugin/marketplace.json'), JSON.stringify({
+    plugins: [{ name: 'item0', version: '2.0.0' }],
+  }))
+  const result = await checkPluginUpdates({} as Context, getRoots({}, root), request, list(),
+    [{ name: 'demo', source: 'directory', installLocation: root + '/cache/../' }])
+  assert.equal(result.entries[0]?.latest, '2.0.0')
+  assert.equal(result.updates?.checked, 1)
+})
+
 test('DSH only suggests compatible non-deprecated stable registry bundles', async t => {
   const ctx = { get: () => ({ listVersions: async () => ({ status: 'listed', installed: '1.9.0', versions: [
     { version: '4.0.0', bundle: true, incompatible: {} }, { version: '3.2.0', bundle: true, deprecated: 'moved' },

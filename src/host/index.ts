@@ -23,7 +23,7 @@ import { Plugins } from './plugins.ts'
 import { dshProjectFile, getRoots, skillDirectory } from './roots.ts'
 import { Sessions } from './sessions.ts'
 import { GitSkillUpdates } from './skill-updates.ts'
-import { digestBundle, importGitSkill, saveBundle, skillManifest } from './skills.ts'
+import { digestBundle, gitSkillDirectories, importGitSkill, saveBundle, skillManifest } from './skills.ts'
 import { declarations, type MarketStore } from './storage.ts'
 
 export const name = 'agent-market'
@@ -128,6 +128,7 @@ class AgentMarket extends TypertRemoteService {
   async command(request: c.Command, signal?: AbortSignal): Promise<c.Outcome> {
     this.owner('command')
     const input = c.command.parse(request)
+    if (input.action === 'resolveProject') return { body: await directory(input.project) }
     if (input.action === 'checkSkills') return { skills: await this.skillUpdates.check(input.ids, signal) }
     if (input.action === 'openResource' || input.action === 'inspect' || input.action === 'testMcp' || input.action === 'exportSession' || input.action === 'resumeSession') return this.execute(input, signal)
     return this.serialize(() => this.execute(input, signal))
@@ -179,7 +180,7 @@ class AgentMarket extends TypertRemoteService {
     return run
   }
 
-  private async execute(input: Exclude<c.Command, { action: 'checkSkills' }>, signal?: AbortSignal): Promise<c.Outcome> {
+  private async execute(input: Exclude<c.Command, { action: 'checkSkills' | 'resolveProject' }>, signal?: AbortSignal): Promise<c.Outcome> {
     signal?.throwIfAborted()
     const assets = this.store.table('assets')
     const base = 'project' in input && input.project ? await directory(input.project) : null
@@ -189,7 +190,8 @@ class AgentMarket extends TypertRemoteService {
         if (input.id && existing?.kind !== 'mcp') throw new Error('MCP definition was removed')
         const spec = existing?.kind === 'mcp' ? rehydrate(input.spec, existing.spec) : input.spec
         if (existing?.kind === 'mcp' && existing.name !== input.name) throw new Error('An existing MCP name cannot be changed')
-        const id = await this.saveMcp(input.name, spec, true, input.id, base)
+        const id = await this.saveMcp(input.name, spec, !!input.id, input.id, base)
+        if (!id) throw new Error('An MCP already uses this name. Edit it or choose a different name.')
         return { id, message: 'MCP saved' }
       }
       case 'importText': {
@@ -226,9 +228,19 @@ class AgentMarket extends TypertRemoteService {
         return { id: await this.storeSkill(dir, dir, base), message: 'Skill added' }
       }
       case 'gitSkill': {
-        const id = await importGitSkill(input.url, input.ref, input.directory, (folder, revision) =>
-          this.storeSkill(folder, input.url, base, { ref: input.ref, directory: input.directory, revision }), signal)
-        return { id, message: 'Skill added' }
+        return importGitSkill(input.url, input.ref, input.directory, async (folder, revision) => {
+          const matches = await gitSkillDirectories(folder, signal)
+          if (matches.length !== 1) {
+            const prefix = input.directory.replace(/[\\/]+$/, '')
+            const skillDirectories = matches.map(path => prefix && prefix !== '.' ? prefix + '/' + path : path)
+            return { skillDirectories: skillDirectories.filter(path => path.length <= 512) }
+          }
+          const nested = matches[0]!
+          const directory = nested ? [input.directory, nested].filter(Boolean).join('/') : input.directory
+          if (directory.length > 512) throw new Error('Skill directory is too long')
+          const id = await this.storeSkill(join(folder, nested), input.url, base, { ref: input.ref, directory, revision })
+          return { id, message: 'Skill added' }
+        }, signal)
       }
       case 'updateSkill':
         await this.skillUpdates.upgrade(input.id, input.token, signal)

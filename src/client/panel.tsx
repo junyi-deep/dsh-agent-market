@@ -7,7 +7,7 @@ import { Resources } from './resources.tsx'
 import { NativeDefinitions } from './native.tsx'
 import { NativePlugins } from './plugins.tsx'
 import { SessionsView } from './sessions.tsx'
-import { agentLabels, Button, Confirm, Dialog, Empty, Feedback, Icon, Input, Search, Switch, Tabs, showError, unwrap, useRead, type T } from './ui.tsx'
+import { agentLabels, Button, Confirm, Dialog, Empty, Feedback, Icon, MarketLanguage, Input, Search, Switch, Tabs, pluginResult, showError, unwrap, useRead, type T } from './ui.tsx'
 
 export interface PanelProps {
   remote: MarketRemote
@@ -38,6 +38,9 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
   const activeProject = scope === 'project' ? project : null
   const [manual, setManual] = useState(false)
   const [manualPath, setManualPath] = useState('')
+  const [pathError, setPathError] = useState('')
+  const [resolving, setResolving] = useState(false)
+  const [resourceBusy, setResourceBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [status, setStatus] = useState<{ message: string; error?: boolean }>()
   const [busy, setBusy] = useState(false)
@@ -50,23 +53,29 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
   const view = inventory.value ?? empty
   const refresh = () => setRevision(value => value + 1)
   // Keep the RPC and its result alive when the plugin tab unmounts.
-  const [job, setJob] = useState<{ text: string; running?: boolean; error?: boolean }>()
-  async function runPlugin(input: PluginMutation) {
-    if (job?.running) return
-    const id = input.id.replace(/(https?:\/\/)[^/@ ]+@/gi, '$1').split(/[?#]/)[0]
-    const name = agentLabels[input.agent] + ' · ' + id
-    const action = input.action === 'install' ? t('Installing', '正在安装') : t('Updating', '正在更新')
-    setJob({ text: action + ' · ' + name, running: true })
-    try {
-      const result = await unwrap(remote.plugin(input))
-      setJob({ text: name + ' · ' + (result.message || t('Completed', '已完成')) })
-      refresh()
-    } catch (error) {
-      setJob({ text: name + ' · ' + showError(error), error: true })
+  const [job, setJob] = useState<{ text: string; running?: boolean; failures?: string[] }>()
+  async function runPlugin(inputs: PluginMutation[]) {
+    if (job?.running || !inputs.length) return
+    const failures: string[] = []
+    let completed = ''
+    for (const [index, input] of inputs.entries()) {
+      const id = input.id.replace(/(https?:\/\/)[^/@ ]+@/gi, '$1').split(/[?#]/)[0]
+      const name = agentLabels[input.agent] + ' · ' + id
+      const action = input.action === 'install' ? t('Installing', '正在安装') : t('Updating', '正在更新')
+      const progress = inputs.length === 1 ? '' : ' ' + (index + 1) + '/' + inputs.length
+      setJob({ text: action + progress + ' · ' + name, running: true })
+      try {
+        const result = await unwrap(remote.plugin(input))
+        completed = name + ' · ' + pluginResult(input, result.message, t)
+      } catch (error) {
+        failures.push(name + ' · ' + showError(error))
+      }
     }
+    setJob({ text: inputs.length > 1 ? t('Updates completed', '更新完成') + ' ' + (inputs.length - failures.length) + '/' + inputs.length : completed, failures })
+    refresh()
   }
   const changeContext = (next: string | null, view: Scope) => {
-    if (busy || confirmTrust) return
+    if (busy || resourceBusy || confirmTrust || resolving) return
     setStatus(undefined)
     setShowProjects(false)
     setScope(view)
@@ -77,7 +86,12 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
     setStatus(undefined)
     try {
       const outcome = await unwrap(remote.command(command))
-      if (outcome.message) setStatus({ message: outcome.message })
+      if (outcome.message) setStatus({ message: ({
+        'Project MCP enabled locally': t(outcome.message, '已在本机启用项目 MCP'),
+        'Project MCP disabled locally': t(outcome.message, '已在本机停用项目 MCP'),
+        'Local session body search enabled': t(outcome.message, '已开启本机会话正文搜索'),
+        'Local session index removed': t(outcome.message, '已移除本机会话索引'),
+      })[outcome.message] ?? outcome.message })
       if (reload) refresh()
       return outcome
     } catch (error) {
@@ -100,22 +114,39 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
     changeContext(path, 'project')
     setProjectSearch('')
   }
+  const openPath = async (path: string) => {
+    if (resolving || !path.trim()) return
+    setResolving(true)
+    setPathError('')
+    try {
+      const { body } = await unwrap(remote.command({ action: 'resolveProject', project: path.trim() }))
+      if (!body) throw new Error(t('Invalid directory', '无效目录'))
+      pickProject(body)
+      setManual(false)
+      setManualPath('')
+    } catch (error) {
+      setManual(true)
+      setManualPath(path)
+      const detail = showError(error)
+      setPathError(/Select an absolute local directory|ENOENT|not a directory/i.test(detail)
+        ? t('Enter an absolute path to an existing folder.', '请输入本机已存在的目录绝对路径。') : detail)
+    } finally { setResolving(false) }
+  }
   const choose = async () => {
     try {
       const next = await pickDirectory()
-      if (next) pickProject(next)
-      else setManual(true)
+      if (next) await openPath(next)
     } catch { setManual(true) }
   }
 
-  return <div className="am-page" lang={language}>
+  return <MarketLanguage.Provider value={t}><div className="am-page" lang={language}>
     <div className="am-content">
       <header className="am-page-header">
         <div className="am-row">
           <div className="am-heading">
             <h1>Agent Market</h1>
           </div>
-          <Button data-am-tip={t('Refresh local configuration', '重新读取本地配置')} variant="outline" type="button" onClick={refresh} disabled={inventory.loading}><Icon kind="refresh" />{t('Refresh', '刷新')}</Button>
+          <Button data-am-tip={t('Refresh local configuration', '重新读取本地配置')} variant="outline" type="button" onClick={refresh} disabled={inventory.loading || resourceBusy || busy || job?.running}><Icon kind="refresh" />{t('Refresh', '刷新')}</Button>
         </div>
         <Tabs id="am-scope" label={t('Configuration scope', '配置范围')} value={scope} change={next => changeContext(project, next)}
           options={[{ id: 'user', label: t('User', '用户级') }, { id: 'project', label: t('Project', '项目级') }]} />
@@ -124,14 +155,14 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
         {scope === 'project' && <aside id="am-project-picker" className="am-projects" aria-label={t('Projects', '项目')}>
           <Search label={t('Search projects', '搜索项目')} value={projectSearch} change={setProjectSearch} />
           <div className="am-actions">
-            <Button size="sm" variant="outline" onClick={() => void choose()}>{t('Choose directory', '选择目录')}</Button>
-            <Button size="sm" onClick={() => setManual(true)}>{t('Enter path', '输入路径')}</Button>
+            <Button size="sm" variant="outline" disabled={resolving || resourceBusy || busy} onClick={() => void choose()}>{t('Choose directory', '选择目录')}</Button>
+            <Button size="sm" disabled={resolving || resourceBusy || busy} onClick={() => { setPathError(''); setManual(true) }}>{t('Enter path', '输入路径')}</Button>
           </div>
           <ul className="am-project-list">
             {matchingProjects.map(item => {
               const parts = item.path.split(/[\\/]/).filter(Boolean)
               const shortPath = parts.length > 2 ? ['…', ...parts.slice(-2)].join(item.path.includes('\\') ? '\\' : '/') : item.path
-              return <li key={item.path}><Button className="am-project-row" aria-current={project === item.path ? 'true' : undefined}
+              return <li key={item.path}><Button className="am-project-row" disabled={busy || resourceBusy || resolving} aria-current={project === item.path ? 'true' : undefined}
                 icon={project === item.path ? <IconFolderOpenOutlineRegular size={16} /> : <IconFolderCloseRegular size={16} />}
                 onClick={() => changeContext(item.path, 'project')} aria-label={item.title + ' · ' + item.path} data-am-tip={t('Select project · ', '选择项目 · ') + item.path}>
                 <span>{item.title}<small>{shortPath}</small></span></Button></li>
@@ -150,29 +181,30 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
         {!pending && <div className="am-tabs">
           <Tabs id="am-resources" label={t('Agent Market sections', 'Agent Market 功能')} value={tab}
             options={[{ id: 'mcp', label: title.mcp }, ...tabs.slice(1).map(id => ({ id, label: title[id] }))]}
-            change={value => { if (!busy) { setTab(value); setStatus(undefined) } }} />
+            change={value => { if (!busy && !resourceBusy && !resolving) { setTab(value); setStatus(undefined) } }} />
         </div>}
-      {job && <div className="am-job" role={job.error ? 'alert' : 'status'} data-error={job.error}>
-        <span>{job.text}</span>
+      {job && <div className="am-job" role={job.failures?.length ? 'alert' : 'status'} data-error={!!job.failures?.length}>
+        <span>{job.text}{job.failures?.map((message, i) => <span className="am-failure" key={i}>{message}</span>)}</span>
         {!job.running && <Button size="sm" onClick={() => setJob(undefined)}>{t('Dismiss', '关闭')}</Button>}
       </div>}
       {status && <Feedback error={status.error}>{status.message}</Feedback>}
-      {inventory.error && <Feedback error>{inventory.error}</Feedback>}
+      {inventory.error && <Feedback error>{inventory.error} <Button size="sm" disabled={inventory.loading} onClick={refresh}>{t('Retry', '重试')}</Button></Feedback>}
       <div id={pending ? undefined : "am-resources-panel"} role={pending ? undefined : "tabpanel"} aria-labelledby={pending ? undefined : "am-resources-" + tab} className="am-view"><div className="am-list-column">
       {pending ? <Empty>{t('Select a project to view its configuration.', '选择项目后查看该项目的配置。')}</Empty>
-        : tab === 'plugins' ? <NativePlugins running={!!job?.running} runPlugin={runPlugin} key={String(project) + scope} remote={remote} project={activeProject} scope={scope} active={active} version={revision} t={t} openDshPlugins={openDshPlugins} />
+        : activeProject && !sameProject ? (inventory.loading && <Feedback>{t('Reading project…', '正在读取项目…')}</Feedback>)
+        : tab === 'plugins' ? <NativePlugins agent={nativeAgent} setAgent={setNativeAgent} running={!!job?.running} runPlugin={runPlugin} key={String(project) + scope} remote={remote} project={activeProject} scope={scope} active={active} version={revision} t={t} openDshPlugins={openDshPlugins} />
           : tab === 'commands' || tab === 'hooks' || tab === 'agents' ? <NativeDefinitions
               key={JSON.stringify([scope, activeProject, tab, nativeAgent])} query={{ scope, project: activeProject, agent: nativeAgent, kind: tab }}
               selectAgent={setNativeAgent} remote={remote} active={active} version={revision} refresh={refresh} t={t} openDshPlugins={openDshPlugins} />
           : tab === 'sessions' ? <SessionsView key={activeProject ?? 'user'} remote={remote} project={activeProject} active={active} version={revision} t={t} indexEnabled={view.bodySearch} changeIndex={enabled => act({ action: 'bodySearch', enabled })} openSession={openSession} />
             : <>
-              <Resources key={scope + ':' + (activeProject ?? '') + ':' + tab} kind={tab} snapshot={visibleView}
-                project={activeProject ? view.project ?? activeProject : null} scope={scope} remote={remote} t={t} pickDirectory={pickDirectory} refresh={refresh}
+              <Resources key={scope + ':' + (activeProject ?? '') + ':' + tab} kind={tab} snapshot={visibleView} onBusyChange={setResourceBusy}
+                project={activeProject ? visibleView.project ?? activeProject : null} scope={scope} remote={remote} t={t} pickDirectory={pickDirectory} refresh={refresh}
                 loading={inventory.loading || (Boolean(activeProject) && !sameProject && !inventory.error)} />
               {tab === 'mcp' && activeProject && sameProject && visibleView.locations.some(item => item.agent === 'dsh' && item.kind === 'mcp') &&
                 <div className="am-trust"><span>{t('Enable DSH project MCP locally', '在本机启用 DSH 项目 MCP')}</span>
                   <Switch label={t('Enable DSH project MCP locally', '在本机启用 DSH 项目 MCP')} checked={view.projectMcpTrusted}
-                    disabled={busy || inventory.loading || !!inventory.error} onChange={enabled => {
+                    disabled={busy || resourceBusy || inventory.loading || !!inventory.error} onChange={enabled => {
                       if (enabled) setConfirmTrust(true)
                       else void act({ action: 'trustProjectMcp', project: activeProject, enabled })
                     }} />
@@ -182,17 +214,19 @@ export function MarketPanel({ remote, language = 'en', active = true, pickDirect
       </div>
         </div>
       </div>
-      {manual && <Dialog t={t} title={t('Open project folder', '打开项目目录')} close={() => setManual(false)}>
+      {manual && <Dialog t={t} title={t('Open project folder', '打开项目目录')} busy={resolving} close={() => { setManual(false); setPathError('') }}>
         <form className="am-form" onSubmit={event => {
           event.preventDefault()
-          if (manualPath.trim()) { pickProject(manualPath.trim()); setManual(false); setManualPath('') }
+          void openPath(manualPath)
         }}>
-          <label><span>{t('Absolute path', '绝对路径')}</span><Input required data-modal-autofocus value={manualPath} onChange={event => setManualPath(event.target.value)} /></label>
-          <div className="am-actions am-end"><Button onClick={() => setManual(false)}>{t('Cancel', '取消')}</Button><Button variant="primary" type="submit">{t('Open project', '打开项目')}</Button></div>
+          <label><span>{t('Absolute path', '绝对路径')}</span><Input required data-modal-autofocus maxLength={4096} disabled={resolving} value={manualPath} aria-invalid={!!pathError}
+            onChange={event => { setPathError(''); setManualPath(event.target.value) }} /></label>
+          {pathError && <Feedback error>{pathError}</Feedback>}
+          <div className="am-actions am-end"><Button disabled={resolving} data-am-dismiss>{t('Cancel', '取消')}</Button><Button variant="primary" type="submit" disabled={!manualPath.trim() || resolving}>{t('Open project', '打开项目')}</Button></div>
         </form>
       </Dialog>}
       {confirmTrust && activeProject && <Confirm t={t} title={t('Allow this project’s MCP commands and endpoints?', '允许此项目的 MCP 命令和网络地址？')}
         label={t('Enable locally', '本机启用')} close={() => setConfirmTrust(false)} confirm={() => void act({ action: 'trustProjectMcp', project: activeProject, enabled: true })} />}
     </div>
-  </div>
+  </div></MarketLanguage.Provider>
 }

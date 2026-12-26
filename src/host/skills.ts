@@ -5,6 +5,7 @@ import { getCACertificates } from 'node:tls'
 import { tmpdir } from 'node:os'
 import { parse } from 'yaml'
 import { name } from '../shared/contracts.ts'
+import { validGitDirectory, validGitRef } from '../shared/skill-source.ts'
 import { entries, inside, missing, readText, record, string, verifyWritePath } from './files.ts'
 import { cli, type CliOptions } from './cli.ts'
 
@@ -106,14 +107,37 @@ export async function fetchSkill(repo: string, args: string[], target: string[],
   }
 }
 
+/** Discover manifests only in the selected checkout. Never follow links or enter a skill's own examples. */
+export async function gitSkillDirectories(root: string, signal?: AbortSignal) {
+  const queue = ['']
+  const matches: string[] = []
+  for (const path of queue) {
+    signal?.throwIfAborted()
+    const files = await entries(join(root, path))
+    const manifest = files.find(entry => entry.name === 'SKILL.md')
+    if (manifest) {
+      if (!manifest.isFile()) throw new Error('SKILL.md must be a regular file')
+      matches.push(path)
+      continue
+    }
+    for (const entry of files) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() || ['.git', 'node_modules'].includes(entry.name)) continue
+      if (queue.length >= 4096) throw new Error('Too many folders to scan. Choose a specific skill directory.')
+      const next = path ? path + '/' + entry.name : entry.name
+      if (next.length <= 512 && validGitDirectory(next)) queue.push(next)
+    }
+  }
+  return matches.sort()
+}
+
 export async function importGitSkill<T>(url: string, ref: string, folder: string, accept: (source: string, revision: string) => Promise<T>, signal?: AbortSignal, run = cli) {
   const remote = new URL(url)
   if (remote.protocol !== 'https:' || remote.username || remote.password || remote.search || remote.hash) throw new Error('Use a repository HTTPS URL without credentials')
-  if (ref && (!/^[A-Za-z0-9][A-Za-z0-9/_.-]{0,200}$/.test(ref) || ref.includes('..'))) throw new Error('Use a branch, tag or commit SHA')
-  if (isAbsolute(folder)) throw new Error('Choose a path relative to the repository')
+  if (!validGitRef(ref)) throw new Error('Use a branch, tag or commit SHA')
+  if (!validGitDirectory(folder) || isAbsolute(folder)) throw new Error('Choose a path relative to the repository')
   const repo = await mkdtemp(join(tmpdir(), 'agent-market-skill-'))
   try {
-    const args = ['-C', repo, '-c', 'core.hooksPath=' + join(repo, '.disabled-hooks'), '-c', 'protocol.file.allow=never']
+    const args = ['-C', repo, '-c', 'core.hooksPath=' + join(repo, '.git', 'disabled-hooks'), '-c', 'protocol.file.allow=never']
     const env: NodeJS.ProcessEnv = {
       ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1',
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
@@ -121,12 +145,13 @@ export async function importGitSkill<T>(url: string, ref: string, folder: string
     const options = { signal, timeout: 90_000, env }
     // Never inherit a switch that disables HTTPS certificate verification.
     for (const key of Object.keys(env)) {
-      if (key.toUpperCase() === 'GIT_SSL_NO_VERIFY') delete env[key]
+      if (/^GIT_(?:SSL_NO_VERIFY|DIR|WORK_TREE|INDEX_FILE|CONFIG_(?:PARAMETERS|COUNT|KEY_\d+|VALUE_\d+))$/i.test(key)) delete env[key]
     }
     await run('git', [...args, 'init', '--quiet'], options)
     await fetchSkill(repo, args, ['fetch', '--depth=1', '--quiet', remote.href, ref || 'HEAD'], options, run)
     await run('git', [...args, 'checkout', '--detach', '--quiet', 'FETCH_HEAD'], options)
     const revision = (await run('git', [...args, 'rev-parse', 'HEAD'], options)).trim()
+    await verifyWritePath(repo, resolve(repo, folder || '.'))
     const source = await realpath(resolve(repo, folder || '.'))
     if (!inside(await realpath(repo), source) || folder.split(/[\\/]/).includes('.git')) throw new Error('Skill folder must stay inside the repository')
     if (basename(source) === '.git') throw new Error('Choose a skill folder')

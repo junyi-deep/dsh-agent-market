@@ -17,7 +17,7 @@ export function useMarketTips(zh: boolean) {
     }
     const identify = (target: EventTarget | null) => {
       if (!(target instanceof Element)) return
-      const node = target.closest<HTMLElement>('button, summary, [role="menuitem"], [role="menuitemradio"], [role="option"]')
+      const node = target.closest<HTMLElement>('button, summary, [role="menuitem"], [role="menuitemradio"], [role="option"], [data-am-tip]')
       if (!node || !(node.closest('.am-page, .am-dialog') || node.querySelector('[data-am-menu], .am-sidebar-icon'))) return
       if (node.matches('summary, [role^="menuitem"], [role="option"], [data-am-tip]') || node.querySelector('svg, img')) return node
     }
@@ -30,7 +30,7 @@ export function useMarketTips(zh: boolean) {
       if (!action) return
       anchor = node
       timer = window.setTimeout(() => {
-        if (!node.isConnected || node !== anchor) return hide()
+        if (!node.isConnected || !node.getClientRects().length || node !== anchor) return hide()
         const prefix = node.matches('summary') ? (zh ? '展开或收起 · ' : 'Expand or collapse · ') : ''
         tip.textContent = prefix + action
         document.body.append(tip)

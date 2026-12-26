@@ -67,6 +67,7 @@ const skillCheck = z.object({
 })
 export type SkillCheck = z.infer<typeof skillCheck>
 export const command = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('resolveProject'), project: pathText }),
   z.strictObject({ ...recordScope, action: z.literal('saveMcp'), id: z.string().optional(), name, spec: mcp }),
   z.strictObject({ ...recordScope, action: z.literal('importText'), body: text, overwrite: z.boolean() }),
   z.strictObject({ action: z.literal('importNative'), id: z.string(), project }),
@@ -88,6 +89,7 @@ export const command = z.discriminatedUnion('action', [
 ])
 export type Command = z.infer<typeof command>
 export const outcome = z.object({
+  skillDirectories: z.array(z.string().max(512)).optional(),
   digests: z.record(z.string(), z.string()).optional(),
   skills: z.array(skillCheck).optional(),
   message: z.string().optional(), body: z.string().optional(), id: z.string().optional(), next: z.number().nullable().optional(), results: z.array(result).optional(),
@@ -95,6 +97,7 @@ export const outcome = z.object({
 export type Outcome = z.infer<typeof outcome>
 export const plugin = z.object({
   latest: z.string().optional(),
+  description: z.string().optional(),
   id: z.string(), title: z.string(), source: z.string().optional(), version: z.string().optional(),
   enabled: z.boolean(), installed: z.boolean(), scope: writeScope, path: z.string().optional(),
   actions: z.array(z.enum(['install', 'remove', 'enable', 'disable', 'update'])),
