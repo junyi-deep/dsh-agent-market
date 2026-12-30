@@ -6,7 +6,7 @@ import type { MainPanelId, PanelInfo, UsePanelInfo } from '@deepseek-ai/dsh-clie
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { useSyncExternalStore } from 'react'
-import { contribution } from '../shared/remote.ts'
+import { contribution, namespace } from '../shared/remote.ts'
 import { MarketPanel, type PanelProps } from './panel.tsx'
 import { Icon } from './ui.tsx'
 
@@ -27,7 +27,7 @@ function PanelIcon() { return <Icon kind="market" /> }
 
 export async function apply(ctx: Context) {
   await ctx.remote.$mount(contribution)
-  ctx.inject(['remote.agentMarket'], scope => {
+  ctx.inject([`remote:${namespace}`], scope => {
     scope.slots.inject('main', () => scope.slots.register({
       name: 'main', key: panelId,
       inject: () => ({

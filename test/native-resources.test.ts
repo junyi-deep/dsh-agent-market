@@ -125,6 +125,8 @@ test('DSH observes live commands for this project only and lists shared services
   services.agentPresets = { list: async () => [{ id: 'helper' }] }
   services.configEditor = { entries: () => [{ options: { name: '@deepseek-ai/dsh-hooks-codex', config: { configPath: 'hooks.json' } } }] }
   assert.deepEqual((await api.list(local('dsh', 'commands'))).entries.map(row => row.name), ['/here'])
+  services.workingDirectory = { get: () => project, host: () => ({ id: 'remote', cwd: project }) }
+  assert.deepEqual((await api.list(local('dsh', 'commands'))).entries, [])
   assert.equal((await api.list(local('dsh', 'agents'))).entries[0]?.format, 'preset')
   assert.equal((await api.list(local('dsh', 'hooks'))).entries[0]?.source, 'hooks.json')
 })

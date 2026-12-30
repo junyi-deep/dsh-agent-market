@@ -16,8 +16,10 @@ async function dsh(ctx: Context, { kind, project }: NativeQuery, root: string, r
   } else if (kind === 'commands') {
     const commands = ctx.get('commands') as { list(agent: Agent): { name: string; description: string; definitionId?: string }[] } | undefined
     const seen = new Set<string>()
+    const working = ctx.get('workingDirectory')
     for (const agent of ctx.get('agents')?.list() ?? []) {
-      const cwd = ctx.get('workingDirectory')?.get(agent.session) ?? agent.session.header.cwd
+      if (project && working?.host(agent.session)) continue
+      const cwd = working?.get(agent.session) ?? agent.session.header.cwd
       if (project && (!cwd || !isAbsolute(cwd) || !inside(root, cwd))) continue
       for (const item of commands?.list(agent) ?? []) {
         const key = JSON.stringify([item.name, item.definitionId])

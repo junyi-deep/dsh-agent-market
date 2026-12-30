@@ -169,6 +169,30 @@ test('direct writes refuse symlink or junction to another project', async t => {
   assert.ok((await readlink(mount)).endsWith('second'))
 })
 
+test('unchecking the last prompt restores the original file exactly without discarding later edits', async t => {
+  const project = await directory(await mkdtemp(join(tmpdir(), 'market-prompt-roundtrip-')))
+  t.after(() => rm(project, { force: true, recursive: true }))
+  const store = memoryStore()
+  const changes = new Changes(confirm, new Inventory(confirm, getRoots({}, project)), store, project, scoped)
+  const path = join(project, 'CLAUDE.md')
+  const item = { kind: 'prompt', id: 'notes', name: 'Notes', body: 'Review notes' } as const
+  await store.table('assets').put(item.id, item)
+  const toggle = async (action: 'apply' | 'remove') => {
+    const plan = await changes.preview({ kind: 'prompt', project, scope: 'project', agents: ['claude'], assetId: item.id, action }, 2)
+    assert.equal((await changes.apply(plan.id))[0]?.status, 'updated')
+  }
+  for (const original of ['', 'Notes', 'Notes\r\n', 'Notes\n\n\n']) {
+    await writeFile(path, original)
+    await toggle('apply')
+    await toggle('remove')
+    assert.equal(await readFile(path, 'utf8'), original)
+  }
+  await toggle('apply')
+  await writeFile(path, (await readFile(path, 'utf8')) + 'Later edit')
+  await toggle('remove')
+  assert.equal(await readFile(path, 'utf8'), 'Notes\n\n\nLater edit')
+})
+
 test('unchecking a shared prompt preserves native instructions and other managed prompts', async t => {
   const tmp = await mkdtemp(join(tmpdir(), 'agent-market-prompt-'))
   t.after(() => rm(tmp, { force: true, recursive: true }))

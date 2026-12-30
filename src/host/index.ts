@@ -71,7 +71,10 @@ class AgentMarket extends TypertRemoteService {
   async snapshot(request: c.Selection, signal?: AbortSignal): Promise<c.Snapshot> {
     this.owner('snapshot')
     const { project, values, errors } = await this.inventory.collect(c.selection.parse(request), await this.openVersion(signal), signal)
-    const workspaces = this.ctx.get('workspaceRegistry')?.list().map(ws => ({ path: ws.path, title: ws.title })) ?? []
+    const registry = this.ctx.get('workspaceRegistry')
+    const workspaces = registry?.list().map(ws => ({
+      path: registry.environments.mainDirectory(ws.defaultEnvironmentId), title: ws.title,
+    })) ?? []
     const trusted = project ? this.scoped.isTrusted(project, await readText(dshProjectFile(project)).catch(() => null)) : false
     const records = [...this.store.table('assets').entries()].map(([, item]) => item)
     const locations = values.flatMap<c.Location>(({ view, instruction }) => {

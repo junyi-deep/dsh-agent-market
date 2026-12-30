@@ -71,6 +71,7 @@ export class ProjectMcp {
   private readonly active = new Map<Agent, Mounted>()
   private readonly queues = new Map<Agent, Promise<void>>()
   private readonly live = new Set<Agent>()
+  private readonly switching = new Set<Agent>()
   private closed = false
   private clientModule?: Promise<typeof import('@deepseek-ai/dsh-mcp-client')>
 
@@ -92,12 +93,17 @@ export class ProjectMcp {
       this.live.delete(agent)
       void this.refresh(agent)
     })
-    ctx.on('working-directory/access', async ({ agent, path }, next) => {
-      if (!this.live.has(agent) || path === null) return next()
-      // Withdraw project tools before the new directory can become visible.
-      await this.enqueue(agent, () => this.unmount(agent))
-      try { return await next() }
-      finally { await this.refresh(agent) }
+    ctx.on('working-directory/access', async ({ agent, path, host }, next) => {
+      if (!this.live.has(agent) || (path === null && host === undefined)) return next()
+      // setHost can change the execution target without changing the local path.
+      this.switching.add(agent)
+      try {
+        await this.enqueue(agent, () => this.unmount(agent))
+        return await next()
+      } finally {
+        this.switching.delete(agent)
+        await this.refresh(agent)
+      }
     })
     ctx.on('agent/request', async ({ agent }, next) => {
       if (this.live.has(agent)) await this.refresh(agent)
@@ -147,7 +153,7 @@ export class ProjectMcp {
   private refresh(agent: Agent) {
     return this.enqueue(agent, async () => {
       let next: Awaited<ReturnType<ProjectMcp['resolve']>>
-      try { next = this.closed || !this.live.has(agent) ? undefined : await this.resolve(agent) }
+      try { next = this.closed || !this.live.has(agent) || this.switching.has(agent) ? undefined : await this.resolve(agent) }
       catch (error) { await this.unmount(agent); throw error }
       if (!next || this.active.get(agent)?.digest !== next.digest) {
         await this.unmount(agent)
@@ -158,7 +164,9 @@ export class ProjectMcp {
 
   private async resolve(agent: Agent) {
     const initial = agent.session.header.cwd
-    const cwd = this.ctx.get('workingDirectory')?.get(agent.session)
+    const working = this.ctx.get('workingDirectory')
+    if (!working || working.host(agent.session)) return
+    const cwd = working.get(agent.session)
     if (!initial || !cwd) return
     const [canonical, current, initialRepo, currentRepo] = await Promise.all([directory(initial), directory(cwd), projectRoot(initial), projectRoot(cwd)])
     const project = [...this.store.table('trusted').entries()]

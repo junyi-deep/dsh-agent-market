@@ -213,9 +213,18 @@ export class Changes {
     if (input.action === 'undo' && (!previous || before === null || hash(before) !== previous.afterHash)) {
       throw new Error('There is no clean previous change to undo')
     }
-    const removed = input.action === 'remove' && before !== null ? removePrompt(before, item.id) : null
+    const remove = () => {
+      if (before === null) return null
+      const remaining = removePrompt(before, item.id)
+      if (remaining === before) return before
+      // Only the last, unchanged append can prove which separator newlines we own.
+      const original = previous?.before ?? ''
+      if (previous && previous.afterHash === hash(before) && remaining.startsWith(original)
+        && /^(?:\r?\n){0,2}$/.test(remaining.slice(original.length))) return previous.before
+      return remaining || null
+    }
     const after = input.action === 'undo' ? previous!.before : input.action === 'replace' ? item.body
-      : input.action === 'remove' ? removed === '' ? null : removed : applyPrompt(before ?? '', { id: item.id, body: input.draft ?? item.body })
+      : input.action === 'remove' ? remove() : applyPrompt(before ?? '', { id: item.id, body: input.draft ?? item.body })
     return {
       view: { agents: [agent], path, before: before ?? '', after: after ?? '', label: input.action },
       commit: async () => {

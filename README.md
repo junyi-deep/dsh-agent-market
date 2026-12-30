@@ -4,7 +4,7 @@ Agent Market 是一个 DeepSeek Harness 插件，用来在同一处管理本机 
 
 [功能地图与边界用例](docs/ux-audit.md) · [交互与布局](docs/ui-layout.md) · [更新日志](CHANGELOG.md)
 
-## 0.9.1 使用要点
+## 0.9.2 使用要点
 
 - 添加 Skill 时可粘贴 GitHub 仓库、目录、`SKILL.md` 网页或 `owner/repo`。检查自动识别的仓库、分支和目录。分支名含斜杠时可手动调整。仓库内有多个技能时先选择目标目录。
 - 在「插件」或「Skills」点击「检查更新」，可筛选出有新版的条目。插件行末的循环箭头用于更新，检测到新版时会同时显示「更新」文字。批量更新会先列出目标。插件以原生管理器实际安装的版本为准。Pi 项目操作保留单独授权，涉及共享路径的技能要先核对影响范围。
@@ -13,7 +13,9 @@ Agent Market 是一个 DeepSeek Harness 插件，用来在同一处管理本机 
 
 ## 安装
 
-Agent Market `0.9.1` 对应 DSH `>=0.3.0-rc.1 <0.4.0-0`，支持 macOS 和原生 Windows。此范围包含 0.3.0-rc.2 和同一 0.3 系列后续版本，0.4 的预发布版不在范围内。仍在使用 DSH `0.2.3-alpha.4` 时请保留 Agent Market [`0.5.0`](https://github.com/junyi-deep/dsh-agent-market/tree/86c93461b2bfa0a4bbae8a9112615f4ce0ae8263)。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
+Agent Market `0.9.2` 对应 DSH `>=0.4.0-rc.1 <0.5.0-0`，支持 macOS 和原生 Windows。兼容范围从 0.4.0-rc.1 开始，包含后续 0.4 系列的预发布版和正式版。
+
+使用 DSH 0.3 系列时请保留 Agent Market [`0.9.1`](https://github.com/junyi-deep/dsh-agent-market/releases/tag/v0.9.1)。仍在使用 DSH `0.2.3-alpha.4` 时请保留 Agent Market [`0.5.0`](https://github.com/junyi-deep/dsh-agent-market/tree/86c93461b2bfa0a4bbae8a9112615f4ce0ae8263)。使用 DSH `0.2.2-rc.5` 时可安装 Agent Market `0.1.0`。
 
 ### 通过「发现」安装和更新
 
@@ -47,7 +49,7 @@ dsh plugin --profile web add "git+https://github.com/junyi-deep/dsh-agent-market
 
 ## 使用
 
-- **项目与范围。** 用户级直接管理个人配置。项目级从左栏搜索 DSH 工作区或选择本机目录，右侧显示所选项目的配置。绿色圆形勾表示该范围内生效的配置，将指针移到勾选框上可查看配置来源。
+- **项目与范围。** 用户级直接管理个人配置。项目级从左栏搜索 DSH 工作区或选择本机目录，右侧显示所选项目的配置。工作区使用默认环境的主目录，其他目录可手动选择。绿色圆形勾表示该范围内生效的配置，将指针移到勾选框上可查看配置来源。
 - **MCP。** 通过表格勾选或取消应用到对应 Agent。支持新建、粘贴导入和编辑 stdio、Streamable HTTP 配置。每行的「更多操作」可检查连通性、复制 JSON、批量应用或移除。
 - **Skills。** 从本地目录或 Git 添加，并通过同样的复选框安装或取消应用。行末可打开目录、打开 SKILL.md 或卸载。共用目录的变更会先显示受影响的 Agent。
 - **插件。** 列出各 Agent 已安装或可发现的插件。安装、卸载、启停和更新按 Agent 版本及范围提供。DSH 自带插件由当前 profile 管理。
@@ -73,7 +75,7 @@ dsh plugin --profile web add "git+https://github.com/junyi-deep/dsh-agent-market
 
 ## 项目级 MCP
 
-Claude Code、Codex、OpenCode 和 Pi 使用各自的原生项目配置与原生信任规则。对于 DSH，Agent Market 读取项目内 `.dsh/agent-market/mcp.json`，经本机用户启用后把 MCP 连接挂载到该项目的 Agent scope。修改项目声明后需要重新启用。DSH 个人 MCP 使用原生 profile 的 MCP 管理器。
+Claude Code、Codex、OpenCode 和 Pi 使用各自的原生项目配置与原生信任规则。对于 DSH，Agent Market 读取项目内 `.dsh/agent-market/mcp.json`，经本机用户启用后把 MCP 连接挂载到该项目的 Agent scope。会话切换到远端执行时会卸载本机项目 MCP，切回本机后重新核验目录和信任状态。修改项目声明后需要重新启用。DSH 个人 MCP 使用原生 profile 的 MCP 管理器。
 
 ## 检查更新
 
